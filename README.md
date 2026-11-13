@@ -42,13 +42,19 @@ Install from GitHub:
 python3 -m pip install "git+https://github.com/R4Ajeti/n-user-agent-pool.git"
 ```
 
-Install locally for development:
+For local development, set `ENVIRONMENT_PATH` in `.env` to your Python
+activation script. Run the environment setup at the top of your local
+`commands.txt`, or run the following from the repository root in zsh:
 
-```bash
-python3 -m venv env
-. env/bin/activate
-python3 -m pip install --upgrade pip
-python3 -m pip install -e .
+```zsh
+set -a
+for environment_file in "$PWD"/.env*(N.); do
+  source "$environment_file" || { set +a; return 1; }
+done
+set +a
+source "${ENVIRONMENT_PATH:?Set ENVIRONMENT_PATH in .env}"
+python -m pip install --upgrade pip
+python -m pip install -e .
 ```
 
 The package requires Python 3.14 or newer and uses `n-log-forge` for centralized
