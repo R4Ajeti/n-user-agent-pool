@@ -16,7 +16,7 @@ Public write request:
 POST https://api.keyval.org/set
 Accept: application/json
 Content-Type: application/json
-User-Agent: n-user-agent-pool/1.0.5
+User-Agent: n-user-agent-pool/1.0.6
 
 Public write payload:
 {"key":"{namespacedHashedKey}","val":"{value}"}
@@ -38,6 +38,9 @@ Read and write cached user-agent pool state from a Keyval-style remote key/value
 store. The proxy hashes descriptive project keys before placing them in URLs or
 public KeyVal payloads. A configured namespace is included in public KeyVal
 hashes to avoid shared project-wide keys.
+
+Diagnostic URLs retain the host, port, and path. They omit URL user information,
+query strings, and fragments.
 
 Authentication:
 The public https://api.keyval.org API does not require authentication.

@@ -380,10 +380,11 @@ class KeyValStoreProxy:
             return None
 
         splitResult = urlsplit(self.baseUrlStr)
-        if not splitResult.netloc:
-            return self.baseUrlStr
+        if not splitResult.scheme or not splitResult.hostname:
+            return None
 
-        return f"{splitResult.scheme}://{splitResult.netloc}{splitResult.path}"
+        hostPortStr = splitResult.netloc.rpartition("@")[2]
+        return f"{splitResult.scheme}://{hostPortStr}{splitResult.path}"
 
     def buildSafeKeyUrlForLog(self, keyStr: str) -> str | None:
         return self.buildSafeGetUrlForLog(keyStr)

@@ -149,7 +149,8 @@ export USER_AGENT_POOL_NAMESPACE="your-app-or-user-namespace"
 
 The namespace is included in the hashed key so separate users do not share the
 same public KeyVal keys. Public KeyVal is not a trusted cache; use a private
-provider for stronger control. The package never prints `KEY_VAL_AUTH_TOKEN`,
+provider for stronger control. Keyval diagnostic URLs omit usernames, passwords,
+query strings, and fragments. The package never prints `KEY_VAL_AUTH_TOKEN`,
 credentials, cookies, private keys, or authorization headers.
 
 Stored values can include:

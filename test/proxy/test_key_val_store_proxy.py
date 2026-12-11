@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from core.constant.chrome_user_agent_pool_constant import (
+    CORE_LOGGER_NAME_STR,
     KEY_VAL_DEFAULT_BASE_URL_STR,
     KEY_VAL_PUBLIC_BASE_URL_STR,
 )
@@ -67,6 +68,37 @@ class KeyValStoreProxyTest(unittest.TestCase):
             f"https://keyval.example.invalid/store/{hashKeyValKey(keyStr)}",
             proxy.buildSafeKeyUrlForLog(keyStr),
         )
+
+    @patch("core.proxy.key_val_store_proxy.configureLoggingFromEnv")
+    @patch("core.proxy.key_val_store_proxy.urlopen")
+    def testKeyvalLogsOmitUrlCredentials(self, urlOpenMock, configureMock) -> None:
+        urlOpenMock.return_value = FakeHttpResponse("cached")
+        keyStr = "user_agent_pool_last_random_user_agent"
+        safeBaseUrlStr = "https://[2001:db8::1]:8443/store"
+        baseUrlStr = (
+            "https://sample-user:sample%40password@[2001:db8::1]:8443/store"
+            "?token=sample-query#sample-fragment"
+        )
+        with self.assertLogs(
+            f"{CORE_LOGGER_NAME_STR}.core.proxy.key_val_store_proxy", level="DEBUG"
+        ) as capturedLogs:
+            proxy = KeyValStoreProxy(baseUrlStr=baseUrlStr, namespaceStr="")
+            self.assertEqual("cached", proxy.getValue(keyStr))
+            self.assertTrue(proxy.setValue(keyStr, "new"))
+
+        logText = "\n".join(capturedLogs.output)
+        for secret in ("sample-user", "sample%40password", "sample-query", "sample-fragment"):
+            self.assertNotIn(secret, logText)
+        safeKeyUrlStr = f"{safeBaseUrlStr}/{hashKeyValKey(keyStr)}"
+        self.assertIn(f"safeBaseUrl={safeBaseUrlStr}", logText)
+        self.assertIn(f"getUrl={safeKeyUrlStr}", logText)
+        self.assertIn(f"setUrl={safeKeyUrlStr}", logText)
+
+    def testDiagnosticUrlsOmitBaseWithoutHost(self) -> None:
+        proxy = KeyValStoreProxy(baseUrlStr="store?token=sample-query")
+        self.assertIsNone(proxy.getSafeBaseUrlForLog())
+        self.assertIsNone(proxy.buildSafeGetUrlForLog("key"))
+        self.assertIsNone(proxy.buildSafeSetUrlForLog("key"))
 
     def testDefaultKeyValBaseUrlIsDisabled(self) -> None:
         proxy = KeyValStoreProxy(baseUrlStr=KEY_VAL_DEFAULT_BASE_URL_STR)
