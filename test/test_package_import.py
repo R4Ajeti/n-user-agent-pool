@@ -1,4 +1,3 @@
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,18 +20,13 @@ class PackageImportTest(unittest.TestCase):
         nLogForgeRepoPath = repoPath.parent / "n-log-forge"
         with tempfile.TemporaryDirectory() as tempDirStr:
             tempPath = Path(tempDirStr)
-            sourcePath = tempPath / "source"
-            sourcePath.mkdir()
-            shutil.copytree(repoPath / "n_user_agent", sourcePath / "n_user_agent")
-            for fileName in ("pyproject.toml", "README.md", "LICENSE"):
-                shutil.copy2(repoPath / fileName, sourcePath / fileName)
             subprocess.run(
                 [
                     sys.executable,
                     "-m",
                     "pip",
                     "wheel",
-                    str(sourcePath),
+                    str(repoPath),
                     "-w",
                     str(tempPath),
                     "--no-deps",
@@ -47,14 +41,11 @@ class PackageImportTest(unittest.TestCase):
             wheelPath = next(tempPath.glob("*.whl"))
 
             with zipfile.ZipFile(wheelPath) as wheelFile:
-                topLevelFileName = next(
-                    fileName
-                    for fileName in wheelFile.namelist()
-                    if fileName.endswith(".dist-info/top_level.txt")
-                )
-                topLevelTextStr = wheelFile.read(topLevelFileName).decode("utf-8").strip()
-                topLevelNameSet = set(topLevelTextStr.splitlines())
-                self.assertEqual({"n_user_agent"}, topLevelNameSet)
+                packageRoots = {
+                    name.partition("/")[0] for name in wheelFile.namelist()
+                    if ".dist-info/" not in name
+                }
+                self.assertEqual({"n_user_agent"}, packageRoots)
                 self.assertIn(
                     "n_user_agent/core/service/chrome_user_agent_pool_service.py",
                     wheelFile.namelist(),
