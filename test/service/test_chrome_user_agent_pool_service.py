@@ -3,6 +3,7 @@ import random
 import unittest
 import io
 import logging
+from http.client import IncompleteRead
 from unittest.mock import patch
 
 from core.constant.chrome_user_agent_pool_constant import (
@@ -279,6 +280,30 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
         )
         service = self.buildService(keyValStore=keyValStore, shouldRaiseBool=True)
         self.assertEqual("150.0.7871.46", service.latestVersion())
+
+    @patch("core.proxy.chrome_for_testing_version_proxy.urlopen")
+    def testIncompleteChromeResponseUsesCachedPoolAndChannelVersions(self, urlopenMock) -> None:
+        service = ChromeUserAgentPoolService(keyValStoreProxy=FakeKeyValStoreProxy())
+        cachedUserAgentStr = (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/150.0.7871.46 Safari/537.36"
+        )
+        service.chromeUserAgentPoolRepo.saveUserAgentList([cachedUserAgentStr])
+        service.chromeUserAgentPoolRepo.saveChannelVersionMap({"Stable": "149.0.7000.1"})
+        responseMock = urlopenMock.return_value.__enter__.return_value
+        responseMock.read.side_effect = IncompleteRead(b'{"', 32)
+
+        self.assertEqual(cachedUserAgentStr, service.latest())
+        self.assertEqual("149.0.7000.1", service.latestVersion("Stable"))
+
+    @patch("core.proxy.chrome_for_testing_version_proxy.urlopen")
+    def testIncompleteChromeResponseWithoutCacheRaisesUnavailable(self, urlopenMock) -> None:
+        service = ChromeUserAgentPoolService(keyValStoreProxy=FakeKeyValStoreProxy())
+        responseMock = urlopenMock.return_value.__enter__.return_value
+        responseMock.read.side_effect = IncompleteRead(b'{"', 32)
+
+        with self.assertRaises(ChromeUserAgentPoolUnavailableError):
+            service.latest()
 
     def testInvalidRemoteResponsesRaiseWhenNoCacheExists(self) -> None:
         service = self.buildService(versionList=["invalid", "", None])

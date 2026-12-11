@@ -6,7 +6,7 @@ GET
 
 Headers:
 Accept: application/json
-User-Agent: n-user-agent-pool/1.0.2
+User-Agent: n-user-agent-pool/1.0.5
 
 Purpose:
 Fetch the latest Chrome patch versions for known MAJOR.MINOR.BUILD combinations.
@@ -21,6 +21,9 @@ GET
 Purpose:
 Fetch latest known-good Chrome versions for release channels:
 Stable, Beta, Dev, and Canary.
+
+If either HTTP response ends before the complete body arrives, the proxy raises
+ChromeForTestingVersionProxyError so the service can try its cache.
 
 Authentication:
 No authentication is required for the public Chrome for Testing JSON endpoints.

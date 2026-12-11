@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from http.client import HTTPException
 from typing import Any
-from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from n_log_forge import getLogger
@@ -96,7 +96,7 @@ class ChromeForTestingVersionProxy:
                     urlStr,
                     len(rawPayloadByte),
                 )
-        except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        except (OSError, HTTPException) as exc:
             logger.debug(
                 "Chrome for Testing JSON request failed url=%s errorType=%s",
                 urlStr,

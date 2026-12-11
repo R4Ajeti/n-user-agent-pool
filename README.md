@@ -122,6 +122,11 @@ Chrome for Testing calls are implemented only in
 `core/proxy/chrome_for_testing_version_proxy.py`. Services call
 that proxy instead of calling external URLs directly.
 
+If a feed is unavailable or its download is interrupted, the service uses the
+cached user-agent pool for build lookups and the cached version map for channel
+lookups. If the required cache has no usable data, the service raises
+`ChromeUserAgentPoolUnavailableError`.
+
 ## Keyval Persistence
 
 Keyval persistence is opt-in. When `KEY_VAL_BASE_URL` is unset, reads return

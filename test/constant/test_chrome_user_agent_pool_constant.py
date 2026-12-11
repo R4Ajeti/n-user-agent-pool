@@ -1,4 +1,6 @@
+import tomllib
 import unittest
+from pathlib import Path
 
 from core.constant.chrome_user_agent_pool_constant import (
     CHROME_FOR_TESTING_LAST_KNOWN_GOOD_VERSION_URL_STR,
@@ -10,6 +12,7 @@ from core.constant.chrome_user_agent_pool_constant import (
     KEY_VAL_PUBLIC_BASE_URL_STR,
     KEY_VAL_USER_AGENT_LIST_KEY_STR,
     PACKAGE_USER_AGENT_STR,
+    PACKAGE_VERSION_STR,
     SUPPORTED_DESKTOP_PLATFORM_FRAGMENT_BY_FAMILY_DICT,
 )
 
@@ -34,7 +37,11 @@ class ChromeUserAgentPoolConstantTest(unittest.TestCase):
         self.assertEqual("https://api.keyval.org", KEY_VAL_PUBLIC_BASE_URL_STR)
 
     def testPackageUserAgentMatchesProjectVersion(self) -> None:
-        self.assertEqual("n-user-agent-pool/1.0.4", PACKAGE_USER_AGENT_STR)
+        manifestPath = Path(__file__).resolve().parents[2] / "pyproject.toml"
+        with manifestPath.open("rb") as manifestFile:
+            project = tomllib.load(manifestFile)["project"]
+        self.assertEqual(project["version"], PACKAGE_VERSION_STR)
+        self.assertEqual(f"{project['name']}/{project['version']}", PACKAGE_USER_AGENT_STR)
 
     def testDebuggingEnvironmentNameIsDescriptive(self) -> None:
         self.assertEqual("DEBUGGING", DEBUGGING_ENV_STR)
