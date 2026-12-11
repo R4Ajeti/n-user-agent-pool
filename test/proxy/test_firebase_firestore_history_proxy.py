@@ -2,7 +2,7 @@ import base64
 import json
 import unittest
 
-from core.proxy.firebase_firestore_history_proxy import FirebaseFirestoreHistoryProxy
+from n_user_agent.core.proxy.firebase_firestore_history_proxy import FirebaseFirestoreHistoryProxy
 
 
 class FirebaseFirestoreHistoryProxyTest(unittest.TestCase):

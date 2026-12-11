@@ -1,6 +1,6 @@
 import unittest
 
-from core.proxy.chrome_for_testing_version_proxy import (
+from n_user_agent.core.proxy.chrome_for_testing_version_proxy import (
     ChromeForTestingVersionProxy,
     ChromeForTestingVersionProxyError,
 )

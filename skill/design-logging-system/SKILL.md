@@ -14,11 +14,11 @@ Keep logging aligned with the repository's existing behavior: quiet by default, 
 Read the files relevant to the requested change before editing. Treat their current behavior and tests as the source of truth:
 
 - `AGENTS.md`
-- `core/constant/chrome_user_agent_pool_constant.py`
-- `core/helper/logger_config_helper.py`
-- `core/service/chrome_user_agent_pool_service.py`
-- `core/service/verbose_chrome_user_agent_pool_service.py`
-- each affected file in `core/proxy/`
+- `n_user_agent/core/constant/chrome_user_agent_pool_constant.py`
+- `n_user_agent/core/helper/logger_config_helper.py`
+- `n_user_agent/core/service/chrome_user_agent_pool_service.py`
+- `n_user_agent/core/service/verbose_chrome_user_agent_pool_service.py`
+- each affected file in `n_user_agent/core/proxy/`
 - `test/helper/test_logger_config_helper.py`
 - affected proxy and service tests
 - the `Diagnostics` section in `README.md`
@@ -238,10 +238,10 @@ Restore environment variables and logger state after each test. Use unique logge
 Keep the README `Diagnostics` section aligned with the implementation. Preserve examples equivalent to:
 
 ```bash
-DEBUGGING=false python3 app/user_agent_pool_app.py
-DEBUGGING=true python3 app/user_agent_pool_app.py
-LOGGER=INFO python3 app/user_agent_pool_app.py
-LOGGER=DEBUG python3 app/user_agent_pool_app.py
+DEBUGGING=false python3 -m n_user_agent.app.user_agent_pool_app
+DEBUGGING=true python3 -m n_user_agent.app.user_agent_pool_app
+LOGGER=INFO python3 -m n_user_agent.app.user_agent_pool_app
+LOGGER=DEBUG python3 -m n_user_agent.app.user_agent_pool_app
 ```
 
 State that logging is quiet while both variables are unset, `DEBUGGING` takes precedence, and credentials are not logged. Document new operator-visible fields or levels only when they become part of the supported contract.

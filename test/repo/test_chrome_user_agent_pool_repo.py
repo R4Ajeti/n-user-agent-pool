@@ -1,6 +1,6 @@
 import unittest
 
-from core.repo.chrome_user_agent_pool_repo import ChromeUserAgentPoolRepo
+from n_user_agent.core.repo.chrome_user_agent_pool_repo import ChromeUserAgentPoolRepo
 
 
 class ChromeUserAgentPoolRepoTest(unittest.TestCase):

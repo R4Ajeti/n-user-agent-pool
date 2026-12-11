@@ -2,7 +2,7 @@ import base64
 import json
 import unittest
 
-from core.helper.base64_json_decode_helper import decodeBase64JsonObject
+from n_user_agent.core.helper.base64_json_decode_helper import decodeBase64JsonObject
 
 
 class Base64JsonDecodeHelperTest(unittest.TestCase):

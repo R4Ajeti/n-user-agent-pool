@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from core.service.verbose_chrome_user_agent_pool_service import (
+from n_user_agent.core.service.verbose_chrome_user_agent_pool_service import (
     VerboseChromeUserAgentPoolService,
 )
 
@@ -78,7 +78,7 @@ class VerboseChromeUserAgentPoolServiceTest(unittest.TestCase):
     def testDefaultOutputUsesForgeFormatIncludingCacheMessages(self) -> None:
         scriptStr = """
 from test.service.test_verbose_chrome_user_agent_pool_service import FakeChromeUserAgentPoolService
-from core.service.verbose_chrome_user_agent_pool_service import VerboseChromeUserAgentPoolService
+from n_user_agent.core.service.verbose_chrome_user_agent_pool_service import VerboseChromeUserAgentPoolService
 from n_log_forge import flush
 VerboseChromeUserAgentPoolService(
     chromeUserAgentPoolService=FakeChromeUserAgentPoolService(),

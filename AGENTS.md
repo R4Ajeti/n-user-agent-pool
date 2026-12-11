@@ -4,7 +4,9 @@
 
 Project name: `user_agent_pool`
 
-Repository/package name: `n-user-agent-pool`
+Distribution: `n-user-agent-pool`
+
+Import package: `n_user_agent`
 
 This is a small reusable Python package for finding, generating, caching, and returning realistic desktop Chrome user-agent strings based on the latest Chrome versions.
 
@@ -59,12 +61,14 @@ The constant layer contains application constants only.
 Required folders:
 
 ```text
-core/
-  constant/
-  helper/
-  proxy/
-  service/
-  repo/
+n_user_agent/
+  app/
+  core/
+    constant/
+    helper/
+    proxy/
+    service/
+    repo/
 
 test/
   constant/
@@ -177,7 +181,7 @@ Rules:
 Example:
 
 ```text
-core/constant/chrome_user_agent_pool_constant.py
+n_user_agent/core/constant/chrome_user_agent_pool_constant.py
 ```
 
 ### helper
@@ -196,9 +200,9 @@ Rules:
 Examples:
 
 ```text
-core/helper/user_agent_format_helper.py
-core/helper/key_val_key_hash_helper.py
-core/helper/dotted_version_format_helper.py
+n_user_agent/core/helper/user_agent_format_helper.py
+n_user_agent/core/helper/key_val_key_hash_helper.py
+n_user_agent/core/helper/dotted_version_format_helper.py
 ```
 
 ### proxy
@@ -236,8 +240,8 @@ Keyval is a remote key/value service and must be accessed through a proxy.
 Examples:
 
 ```text
-core/proxy/chrome_for_testing_version_proxy.py
-core/proxy/key_val_store_proxy.py
+n_user_agent/core/proxy/chrome_for_testing_version_proxy.py
+n_user_agent/core/proxy/key_val_store_proxy.py
 ```
 
 Good proxy names:
@@ -291,7 +295,7 @@ Rules:
 Example:
 
 ```text
-core/service/chrome_user_agent_pool_service.py
+n_user_agent/core/service/chrome_user_agent_pool_service.py
 ```
 
 ### repo
@@ -306,12 +310,12 @@ Rules:
 - Repos do not call external APIs directly.
 - Repos do not decide which Chrome version or user-agent string is usable.
 - The first version may use placeholder or in-memory repo methods only.
-- If persistent storage is remote Keyval, keep HTTP behavior in `core/proxy/key_val_store_proxy.py`.
+- If persistent storage is remote Keyval, keep HTTP behavior in `n_user_agent/core/proxy/key_val_store_proxy.py`.
 
 Example:
 
 ```text
-core/repo/chrome_user_agent_pool_repo.py
+n_user_agent/core/repo/chrome_user_agent_pool_repo.py
 ```
 
 ## Chrome Version Source Rule
@@ -324,7 +328,7 @@ https://googlechromelabs.github.io/chrome-for-testing/latest-patch-versions-per-
 
 Rules:
 
-- Fetch this endpoint only through `core/proxy/chrome_for_testing_version_proxy.py`.
+- Fetch this endpoint only through `n_user_agent/core/proxy/chrome_for_testing_version_proxy.py`.
 - Do not fetch it directly from the service.
 - Do not scrape unrelated websites for user-agent strings.
 - Do not hardcode a permanent Chrome version list as the primary source of truth.
@@ -385,9 +389,9 @@ Suggested stored values:
 
 Rules:
 
-- Implement Keyval external API calls only in `core/proxy/key_val_store_proxy.py`.
+- Implement Keyval external API calls only in `n_user_agent/core/proxy/key_val_store_proxy.py`.
 - Create descriptive constants for Keyval keys.
-- Hash Keyval keys using the existing helper pattern from the previous project, or create a clean helper function in `core/helper/key_val_key_hash_helper.py`.
+- Hash Keyval keys using the existing helper pattern from the previous project, or create a clean helper function in `n_user_agent/core/helper/key_val_key_hash_helper.py`.
 - Keep human-readable raw key constants with type suffixes.
 - Do not hardcode real Keyval credentials.
 - Do not commit `.env` files.
@@ -403,7 +407,7 @@ KEY_VAL_KEY_HASH_ALGORITHM_STR
 
 ## External API Proxy Rule
 
-All external web API calls must be implemented inside the `core/proxy/` layer.
+All external web API calls must be implemented inside the `n_user_agent/core/proxy/` layer.
 
 Services must not use raw HTTP libraries, SDK clients, or direct external API calls.
 
@@ -416,13 +420,13 @@ This applies to:
 For Chrome for Testing, use:
 
 ```text
-core/proxy/chrome_for_testing_version_proxy.py
+n_user_agent/core/proxy/chrome_for_testing_version_proxy.py
 ```
 
 For Keyval-style external APIs, use:
 
 ```text
-core/proxy/key_val_store_proxy.py
+n_user_agent/core/proxy/key_val_store_proxy.py
 ```
 
 The service should call clean domain methods exposed by proxies.
@@ -605,19 +609,21 @@ Do not implement real Chrome version fetching, real Keyval integration, live ext
 Expected first structure:
 
 ```text
-core/
-  constant/
-    chrome_user_agent_pool_constant.py
-  helper/
-    user_agent_format_helper.py
-    key_val_key_hash_helper.py
-  proxy/
-    chrome_for_testing_version_proxy.py
-    key_val_store_proxy.py
-  service/
-    chrome_user_agent_pool_service.py
-  repo/
-    chrome_user_agent_pool_repo.py
+n_user_agent/
+  app/
+  core/
+    constant/
+      chrome_user_agent_pool_constant.py
+    helper/
+      user_agent_format_helper.py
+      key_val_key_hash_helper.py
+    proxy/
+      chrome_for_testing_version_proxy.py
+      key_val_store_proxy.py
+    service/
+      chrome_user_agent_pool_service.py
+    repo/
+      chrome_user_agent_pool_repo.py
 
 test/
   constant/

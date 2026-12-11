@@ -13,7 +13,7 @@ account abuse, spam automation, or stealth workflow logic.
 ## Quick Start
 
 ```python
-from core import ChromeUserAgentPoolService
+from n_user_agent import ChromeUserAgentPoolService
 
 service = ChromeUserAgentPoolService()
 
@@ -65,7 +65,7 @@ structured logging and optional isolated Sentry delivery.
 Return one latest user-agent string:
 
 ```python
-from core import ChromeUserAgentPoolService
+from n_user_agent import ChromeUserAgentPoolService
 
 service = ChromeUserAgentPoolService()
 userAgentStr = service.latest()
@@ -119,7 +119,7 @@ https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.j
 ```
 
 Chrome for Testing calls are implemented only in
-`core/proxy/chrome_for_testing_version_proxy.py`. Services call
+`n_user_agent/core/proxy/chrome_for_testing_version_proxy.py`. Services call
 that proxy instead of calling external URLs directly.
 
 If a feed is unavailable or its download is interrupted, the service uses the
@@ -235,12 +235,12 @@ A verbose local runner is available when you want to inspect a ranked
 user-agent pool and safe operational logs:
 
 ```bash
-DEBUGGING=false python3 app/user_agent_pool_app.py
-DEBUGGING=true python3 app/user_agent_pool_app.py
-LOGGER=INFO python3 app/user_agent_pool_app.py
-LOGGER=DEBUG python3 app/user_agent_pool_app.py
-LOGGER=WARNING python3 app/user_agent_pool_app.py
-LOGGER=CRITICAL python3 app/user_agent_pool_app.py
+DEBUGGING=false python3 -m n_user_agent.app.user_agent_pool_app
+DEBUGGING=true python3 -m n_user_agent.app.user_agent_pool_app
+LOGGER=INFO python3 -m n_user_agent.app.user_agent_pool_app
+LOGGER=DEBUG python3 -m n_user_agent.app.user_agent_pool_app
+LOGGER=WARNING python3 -m n_user_agent.app.user_agent_pool_app
+LOGGER=CRITICAL python3 -m n_user_agent.app.user_agent_pool_app
 ```
 
 `DEBUGGING=true` is equivalent to `LOGGER=DEBUG`, and `DEBUGGING=false` is
@@ -272,7 +272,7 @@ nonblank values fall back to `INFO`.
 The verbose service can also be used directly:
 
 ```python
-from core.service.verbose_chrome_user_agent_pool_service import (
+from n_user_agent.core.service.verbose_chrome_user_agent_pool_service import (
     VerboseChromeUserAgentPoolService,
 )
 
@@ -315,12 +315,14 @@ Layer responsibilities:
 Current package structure:
 
 ```text
-core/
-  constant/
-  helper/
-  proxy/
-  service/
-  repo/
+n_user_agent/
+  app/
+  core/
+    constant/
+    helper/
+    proxy/
+    service/
+    repo/
 
 test/
   constant/

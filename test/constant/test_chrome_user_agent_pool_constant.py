@@ -2,7 +2,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from core.constant.chrome_user_agent_pool_constant import (
+from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     CHROME_FOR_TESTING_LAST_KNOWN_GOOD_VERSION_URL_STR,
     CHROME_FOR_TESTING_LATEST_PATCH_VERSION_URL_STR,
     CHROME_RELEASE_CHANNEL_LIST,

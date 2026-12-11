@@ -1,6 +1,6 @@
 import unittest
 
-from core.helper.dotted_version_format_helper import (
+from n_user_agent.core.helper.dotted_version_format_helper import (
     getDottedVersionSortKey,
     isValidDottedVersion,
     sortDottedVersionList,

@@ -1,7 +1,7 @@
 import os
 import unittest
 
-from core.helper.logger_config_helper import configureLoggingFromEnv
+from n_user_agent.core.helper.logger_config_helper import configureLoggingFromEnv
 
 
 class LoggerConfigHelperTest(unittest.TestCase):

@@ -1,6 +1,6 @@
 import unittest
 
-from core.helper.user_agent_format_helper import (
+from n_user_agent.core.helper.user_agent_format_helper import (
     buildChromeUserAgent,
     extractChromeVersionFromUserAgent,
     getDesktopPlatformFamily,

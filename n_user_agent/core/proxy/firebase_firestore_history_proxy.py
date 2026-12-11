@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 
 from n_log_forge import getLogger
 
-from core.constant.chrome_user_agent_pool_constant import (
+from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     CORE_LOGGER_NAME_STR,
     DEBUGGING_ENV_STR,
     DEFAULT_TIMEOUT_SECOND_INT,
@@ -25,11 +25,13 @@ from core.constant.chrome_user_agent_pool_constant import (
     USER_AGENT_HISTORY_COLLECTION_PATH_STR,
     USER_AGENT_HISTORY_CREATED_AT_UNIX_SECOND_JSON_KEY_STR,
 )
-from core.helper.base64_json_decode_helper import decodeBase64JsonObject
-from core.helper.logger_config_helper import configureLoggingFromEnv
+from n_user_agent.core.helper.base64_json_decode_helper import decodeBase64JsonObject
+from n_user_agent.core.helper.logger_config_helper import configureLoggingFromEnv
 
 
-logger = getLogger(f"{CORE_LOGGER_NAME_STR}.{__name__}")
+logger = getLogger(
+    f"{CORE_LOGGER_NAME_STR}.{__name__.removeprefix('n_user_agent.')}"
+)
 
 
 class FirebaseFirestoreHistoryProxyError(Exception):

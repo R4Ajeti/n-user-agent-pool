@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import re
 
-from core.constant.chrome_user_agent_pool_constant import CHROME_USER_AGENT_TEMPLATE_STR
-from core.helper.dotted_version_format_helper import isValidDottedVersion
+from n_user_agent.core.constant.chrome_user_agent_pool_constant import CHROME_USER_AGENT_TEMPLATE_STR
+from n_user_agent.core.helper.dotted_version_format_helper import isValidDottedVersion
 
 
 def buildChromeUserAgent(chromeVersionStr: str, platformFragmentStr: str) -> str:

@@ -6,7 +6,7 @@ import logging
 from http.client import IncompleteRead
 from unittest.mock import patch
 
-from core.constant.chrome_user_agent_pool_constant import (
+from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     CORE_LOGGER_NAME_STR,
     KEY_VAL_LAST_RANDOM_USER_AGENT_KEY_STR,
     TIMING_DURATION_MILLISECOND_JSON_KEY_STR,
@@ -19,12 +19,12 @@ from core.constant.chrome_user_agent_pool_constant import (
     USER_AGENT_HISTORY_BACKEND_ENV_STR,
     USER_AGENT_HISTORY_FIREBASE_REALTIME_DATABASE_BACKEND_STR,
 )
-from core.proxy.firebase_realtime_database_history_proxy import (
+from n_user_agent.core.proxy.firebase_realtime_database_history_proxy import (
     FirebaseRealtimeDatabaseHistoryProxyError,
 )
-from core.proxy.chrome_for_testing_version_proxy import ChromeForTestingVersionProxyError
-from core.service.chrome_user_agent_pool_error import ChromeUserAgentPoolUnavailableError
-from core.service.chrome_user_agent_pool_service import ChromeUserAgentPoolService
+from n_user_agent.core.proxy.chrome_for_testing_version_proxy import ChromeForTestingVersionProxyError
+from n_user_agent.core.service.chrome_user_agent_pool_error import ChromeUserAgentPoolUnavailableError
+from n_user_agent.core.service.chrome_user_agent_pool_service import ChromeUserAgentPoolService
 
 
 class FakeChromeForTestingVersionProxy:
@@ -281,7 +281,7 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
         service = self.buildService(keyValStore=keyValStore, shouldRaiseBool=True)
         self.assertEqual("150.0.7871.46", service.latestVersion())
 
-    @patch("core.proxy.chrome_for_testing_version_proxy.urlopen")
+    @patch("n_user_agent.core.proxy.chrome_for_testing_version_proxy.urlopen")
     def testIncompleteChromeResponseUsesCachedPoolAndChannelVersions(self, urlopenMock) -> None:
         service = ChromeUserAgentPoolService(keyValStoreProxy=FakeKeyValStoreProxy())
         cachedUserAgentStr = (
@@ -296,7 +296,7 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
         self.assertEqual(cachedUserAgentStr, service.latest())
         self.assertEqual("149.0.7000.1", service.latestVersion("Stable"))
 
-    @patch("core.proxy.chrome_for_testing_version_proxy.urlopen")
+    @patch("n_user_agent.core.proxy.chrome_for_testing_version_proxy.urlopen")
     def testIncompleteChromeResponseWithoutCacheRaisesUnavailable(self, urlopenMock) -> None:
         service = ChromeUserAgentPoolService(keyValStoreProxy=FakeKeyValStoreProxy())
         responseMock = urlopenMock.return_value.__enter__.return_value

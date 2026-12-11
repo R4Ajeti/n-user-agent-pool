@@ -1,7 +1,7 @@
 import unittest
 
-from core.constant.chrome_user_agent_pool_constant import KEY_VAL_KEY_HASH_ALGORITHM_STR
-from core.helper.key_val_key_hash_helper import hashKeyValKey
+from n_user_agent.core.constant.chrome_user_agent_pool_constant import KEY_VAL_KEY_HASH_ALGORITHM_STR
+from n_user_agent.core.helper.key_val_key_hash_helper import hashKeyValKey
 
 
 class KeyValKeyHashHelperTest(unittest.TestCase):

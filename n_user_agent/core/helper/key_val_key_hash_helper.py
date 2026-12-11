@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 
-from core.constant.chrome_user_agent_pool_constant import KEY_VAL_KEY_HASH_ALGORITHM_STR
+from n_user_agent.core.constant.chrome_user_agent_pool_constant import KEY_VAL_KEY_HASH_ALGORITHM_STR
 
 
 def hashKeyValKey(

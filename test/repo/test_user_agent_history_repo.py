@@ -1,6 +1,6 @@
 import unittest
 
-from core.repo.user_agent_history_repo import UserAgentHistoryRepo
+from n_user_agent.core.repo.user_agent_history_repo import UserAgentHistoryRepo
 
 
 class UserAgentHistoryRepoTest(unittest.TestCase):

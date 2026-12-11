@@ -1,4 +1,4 @@
-from core.service.verbose_chrome_user_agent_pool_service import (
+from n_user_agent.core.service.verbose_chrome_user_agent_pool_service import (
     VerboseChromeUserAgentPoolService,
 )
 

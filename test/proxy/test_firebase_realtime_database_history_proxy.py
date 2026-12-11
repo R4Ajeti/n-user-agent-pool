@@ -2,7 +2,7 @@ import base64
 import json
 import unittest
 
-from core.proxy.firebase_realtime_database_history_proxy import (
+from n_user_agent.core.proxy.firebase_realtime_database_history_proxy import (
     FirebaseRealtimeDatabaseHistoryProxy,
 )
 

@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 
 from n_log_forge import getLogger
 
-from core.constant.chrome_user_agent_pool_constant import (
+from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     CHROME_FOR_TESTING_BUILDS_KEY_STR,
     CHROME_FOR_TESTING_CHANNELS_KEY_STR,
     CHROME_FOR_TESTING_LAST_KNOWN_GOOD_VERSION_URL_STR,
@@ -20,10 +20,12 @@ from core.constant.chrome_user_agent_pool_constant import (
     LOGGER_LEVEL_ENV_STR,
     PACKAGE_USER_AGENT_STR,
 )
-from core.helper.logger_config_helper import configureLoggingFromEnv
+from n_user_agent.core.helper.logger_config_helper import configureLoggingFromEnv
 
 
-logger = getLogger(f"{CORE_LOGGER_NAME_STR}.{__name__}")
+logger = getLogger(
+    f"{CORE_LOGGER_NAME_STR}.{__name__.removeprefix('n_user_agent.')}"
+)
 
 
 class ChromeForTestingVersionProxyError(Exception):

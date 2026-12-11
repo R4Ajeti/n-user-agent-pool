@@ -9,7 +9,7 @@ from typing import Any, TypeVar
 
 from n_log_forge import getLogger
 
-from core.constant.chrome_user_agent_pool_constant import (
+from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     CHANNEL_VERSION_MAP_JSON_KEY_STR,
     CHROME_RELEASE_CHANNEL_LIST,
     CORE_LOGGER_NAME_STR,
@@ -44,40 +44,42 @@ from core.constant.chrome_user_agent_pool_constant import (
     USER_AGENT_JSON_KEY_STR,
     USER_AGENT_LIST_JSON_KEY_STR,
 )
-from core.helper.dotted_version_format_helper import (
+from n_user_agent.core.helper.dotted_version_format_helper import (
     isValidDottedVersion,
     sortDottedVersionList,
 )
-from core.helper.logger_config_helper import configureLoggingFromEnv
-from core.helper.user_agent_format_helper import (
+from n_user_agent.core.helper.logger_config_helper import configureLoggingFromEnv
+from n_user_agent.core.helper.user_agent_format_helper import (
     buildChromeUserAgent,
     extractChromeVersionFromUserAgent,
     getDesktopPlatformFamily,
     isValidChromeUserAgent,
 )
-from core.proxy.chrome_for_testing_version_proxy import (
+from n_user_agent.core.proxy.chrome_for_testing_version_proxy import (
     ChromeForTestingVersionProxy,
     ChromeForTestingVersionProxyError,
 )
-from core.proxy.firebase_firestore_history_proxy import (
+from n_user_agent.core.proxy.firebase_firestore_history_proxy import (
     FirebaseFirestoreHistoryProxy,
     FirebaseFirestoreHistoryProxyError,
 )
-from core.proxy.firebase_realtime_database_history_proxy import (
+from n_user_agent.core.proxy.firebase_realtime_database_history_proxy import (
     FirebaseRealtimeDatabaseHistoryProxy,
     FirebaseRealtimeDatabaseHistoryProxyError,
 )
-from core.proxy.key_val_store_proxy import KeyValStoreProxy, KeyValStoreProxyError
-from core.repo.chrome_user_agent_pool_repo import ChromeUserAgentPoolRepo
-from core.repo.user_agent_history_repo import UserAgentHistoryRepo
-from core.service.chrome_user_agent_pool_error import (
+from n_user_agent.core.proxy.key_val_store_proxy import KeyValStoreProxy, KeyValStoreProxyError
+from n_user_agent.core.repo.chrome_user_agent_pool_repo import ChromeUserAgentPoolRepo
+from n_user_agent.core.repo.user_agent_history_repo import UserAgentHistoryRepo
+from n_user_agent.core.service.chrome_user_agent_pool_error import (
     ChromeUserAgentPoolUnavailableError,
     ChromeVersionPayloadError,
 )
 
 
 ResultType = TypeVar("ResultType")
-logger = getLogger(f"{CORE_LOGGER_NAME_STR}.{__name__}")
+logger = getLogger(
+    f"{CORE_LOGGER_NAME_STR}.{__name__.removeprefix('n_user_agent.')}"
+)
 
 
 class ChromeUserAgentPoolService:

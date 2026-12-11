@@ -8,7 +8,7 @@ from typing import Protocol
 
 from n_log_forge import getLogger, setPackageLevel
 
-from core.constant.chrome_user_agent_pool_constant import (
+from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     CORE_LOGGER_NAME_STR,
     DEBUGGING_ENV_STR,
     KEY_VAL_BASE_URL_ENV_STR,
@@ -19,15 +19,17 @@ from core.constant.chrome_user_agent_pool_constant import (
     LOGGER_LEVEL_ENV_STR,
     VERBOSE_RANKED_USER_AGENT_COUNT_INT,
 )
-from core.helper.key_val_key_hash_helper import hashKeyValKey
-from core.helper.logger_config_helper import (
+from n_user_agent.core.helper.key_val_key_hash_helper import hashKeyValKey
+from n_user_agent.core.helper.logger_config_helper import (
     configureLoggingFromEnv,
     getLoggerLevelNameFromEnv,
 )
-from core.service.chrome_user_agent_pool_service import ChromeUserAgentPoolService
+from n_user_agent.core.service.chrome_user_agent_pool_service import ChromeUserAgentPoolService
 
 
-logger = getLogger(f"{CORE_LOGGER_NAME_STR}.{__name__}")
+logger = getLogger(
+    f"{CORE_LOGGER_NAME_STR}.{__name__.removeprefix('n_user_agent.')}"
+)
 
 
 class ChromeUserAgentPoolRepoProtocol(Protocol):
@@ -85,7 +87,7 @@ class VerboseChromeUserAgentPoolService:
     ) -> str:
         if self.outputFunc is None:
             configureLoggingFromEnv(
-                f"{CORE_LOGGER_NAME_STR}.{__name__}",
+                logger.name,
                 LOGGER_LEVEL_ENV_STR,
                 DEBUGGING_ENV_STR,
             )

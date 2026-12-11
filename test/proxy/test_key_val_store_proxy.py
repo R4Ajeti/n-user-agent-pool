@@ -2,13 +2,13 @@ import json
 import unittest
 from unittest.mock import patch
 
-from core.constant.chrome_user_agent_pool_constant import (
+from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     CORE_LOGGER_NAME_STR,
     KEY_VAL_DEFAULT_BASE_URL_STR,
     KEY_VAL_PUBLIC_BASE_URL_STR,
 )
-from core.helper.key_val_key_hash_helper import hashKeyValKey
-from core.proxy.key_val_store_proxy import KeyValStoreProxy
+from n_user_agent.core.helper.key_val_key_hash_helper import hashKeyValKey
+from n_user_agent.core.proxy.key_val_store_proxy import KeyValStoreProxy
 
 
 class FakeHttpResponse:
@@ -69,8 +69,8 @@ class KeyValStoreProxyTest(unittest.TestCase):
             proxy.buildSafeKeyUrlForLog(keyStr),
         )
 
-    @patch("core.proxy.key_val_store_proxy.configureLoggingFromEnv")
-    @patch("core.proxy.key_val_store_proxy.urlopen")
+    @patch("n_user_agent.core.proxy.key_val_store_proxy.configureLoggingFromEnv")
+    @patch("n_user_agent.core.proxy.key_val_store_proxy.urlopen")
     def testKeyvalLogsOmitUrlCredentials(self, urlOpenMock, configureMock) -> None:
         urlOpenMock.return_value = FakeHttpResponse("cached")
         keyStr = "user_agent_pool_last_random_user_agent"
@@ -151,14 +151,14 @@ class KeyValStoreProxyTest(unittest.TestCase):
             proxy.buildSafeChunkGetUrlListForLog(keyStr, 2),
         )
 
-    @patch("core.proxy.key_val_store_proxy.urlopen")
+    @patch("n_user_agent.core.proxy.key_val_store_proxy.urlopen")
     def testPublicKeyValWithoutNamespaceDoesNotCallHttp(self, urlOpenMock) -> None:
         proxy = KeyValStoreProxy(baseUrlStr=KEY_VAL_PUBLIC_BASE_URL_STR, namespaceStr="")
         self.assertIsNone(proxy.getValue("user_agent_pool_last_random_user_agent"))
         self.assertFalse(proxy.setValue("user_agent_pool_last_random_user_agent", "hello"))
         urlOpenMock.assert_not_called()
 
-    @patch("core.proxy.key_val_store_proxy.urlopen")
+    @patch("n_user_agent.core.proxy.key_val_store_proxy.urlopen")
     def testPublicSetValueUsesPostSetApiWithJsonBody(self, urlOpenMock) -> None:
         namespaceStr = "unit-test"
         urlOpenMock.return_value = FakeHttpResponse('{"status":"SUCCESS"}')
