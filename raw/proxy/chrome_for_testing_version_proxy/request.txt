@@ -6,7 +6,7 @@ GET
 
 Headers:
 Accept: application/json
-User-Agent: n-user-agent-pool/1.0.9
+User-Agent: n-user-agent-pool/1.0.10
 
 Purpose:
 Fetch the latest Chrome patch versions for known MAJOR.MINOR.BUILD combinations.

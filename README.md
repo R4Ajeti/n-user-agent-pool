@@ -20,6 +20,7 @@ service = ChromeUserAgentPoolService()
 print(service.latest())
 print(service.latest(5))
 print(service.random())
+print(service.random(resultCount=3))
 ```
 
 `latest()` returns one latest generated Chrome user-agent string. `latest(5)`
@@ -27,6 +28,8 @@ returns up to five generated user-agent strings, ordered from newest to older
 Chrome versions. `random()` chooses across current Chrome versions and desktop
 platforms, saves the last returned value to configured state, and avoids
 returning the exact same full user-agent twice in a row when alternatives exist.
+`random(resultCount=3)` returns a list of up to three different random user-agent
+strings.
 
 Example output:
 
@@ -83,6 +86,19 @@ Return a random user-agent string:
 userAgentStr = service.random()
 ```
 
+Return several different random user-agent strings from one lookup:
+
+```python
+userAgentList = service.random(channelStr="Stable", resultCount=5)
+```
+
+Use this instead of calling `random()` in a loop: each call looks up the current
+Chrome versions, so five calls make five requests and `resultCount=5` makes one.
+The list holds no duplicates and is shorter than `resultCount` when the candidate
+pool is smaller. Its first value differs from the last one returned before it, and
+the next call avoids its final value, when alternatives exist. Zero or a negative
+`resultCount` returns an empty list without a lookup.
+
 You can narrow the random candidate pool:
 
 ```python
@@ -99,8 +115,9 @@ Random options:
 | --- | --- |
 | `channelStr` | Backward-compatible single release channel, such as `"Canary"`. |
 | `releaseChannelList` | One channel or a list of channels: `"Stable"`, `"Beta"`, `"Dev"`, `"Canary"`. |
-| `count` | Limits the candidate pool before choosing randomly. |
+| `count` | Limits the candidate pool before choosing randomly. It does not change how many values are returned. |
 | `platformFamilyList` | One family or a list of families: `"Windows"`, `"macOS"`, `"Linux"`. |
+| `resultCount` | Keyword only. Returns a list of up to this many different user agents instead of one string. |
 
 Use either `channelStr` or `releaseChannelList`, not both.
 
@@ -270,7 +287,7 @@ equivalent to `LOGGER=INFO`. When both variables are nonblank, `DEBUGGING`
 takes precedence over `LOGGER`. If both are unset or blank, package logging
 remains off. Variable names are case-sensitive; values are case-insensitive.
 At INFO, the service logs the selected user-agent string (or the selected list
-for `latest(count)`) and operation timing. At DEBUG it also logs pool generation,
+for `latest(count)` and `random(resultCount=count)`) and operation timing. At DEBUG it also logs pool generation,
 cache activity and selection details. These messages are emitted by the
 `n-user-agent` logger hierarchy inside this library, including when another package
 calls `ChromeUserAgentPoolService.random()` or `latest()`. WARNING and higher

@@ -6,7 +6,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, overload
 
 from n_log_forge import getLogger
 
@@ -144,13 +144,43 @@ class ChromeUserAgentPoolService:
         )
         return resultObject
 
+    @overload
     def random(
         self,
         channelStr: str | None = None,
         count: int | None = None,
         platformFamilyList: str | Sequence[str] | None = None,
         releaseChannelList: str | Sequence[str] | None = None,
-    ) -> str:
+        *,
+        resultCount: None = None,
+    ) -> str: ...
+
+    @overload
+    def random(
+        self,
+        channelStr: str | None = None,
+        count: int | None = None,
+        platformFamilyList: str | Sequence[str] | None = None,
+        releaseChannelList: str | Sequence[str] | None = None,
+        *,
+        resultCount: int,
+    ) -> list[str]: ...
+
+    def random(
+        self,
+        channelStr: str | None = None,
+        count: int | None = None,
+        platformFamilyList: str | Sequence[str] | None = None,
+        releaseChannelList: str | Sequence[str] | None = None,
+        *,
+        resultCount: int | None = None,
+    ) -> str | list[str]:
+        """Return one random user agent, or a list when ``resultCount`` is given.
+
+        The list comes from a single pool lookup and holds up to ``resultCount``
+        different user agents, in the order to use them. ``count`` is separate: it
+        limits the candidate pool before the random choice.
+        """
         return self.runTimedOperation(
             "random",
             lambda: self._random(
@@ -158,6 +188,7 @@ class ChromeUserAgentPoolService:
                 count,
                 platformFamilyList,
                 releaseChannelList,
+                resultCount,
             ),
         )
 
@@ -167,18 +198,26 @@ class ChromeUserAgentPoolService:
         count: int | None = None,
         platformFamilyList: str | Sequence[str] | None = None,
         releaseChannelList: str | Sequence[str] | None = None,
-    ) -> str:
+        resultCount: int | None = None,
+    ) -> str | list[str]:
+        if resultCount is not None and not isinstance(resultCount, int):
+            raise ValueError("resultCount must be an integer.")
+
         cleanReleaseChannelList = self.resolveRandomReleaseChannelList(
             channelStr,
             releaseChannelList,
         )
         logger.debug(
-            "Random user-agent requested channel=%s releaseChannelList=%s count=%s platformFamilyList=%s",
+            "Random user-agent requested channel=%s releaseChannelList=%s count=%s platformFamilyList=%s resultCount=%s",
             channelStr,
             cleanReleaseChannelList,
             count,
             platformFamilyList,
+            resultCount,
         )
+        if resultCount is not None and resultCount <= 0:
+            return []
+
         userAgentList = self.getRandomCandidateUserAgentList(
             releaseChannelList=cleanReleaseChannelList or None,
             count=count,
@@ -190,34 +229,22 @@ class ChromeUserAgentPoolService:
                 "No valid Chrome user-agent strings are available."
             )
 
-        lastRandomUserAgentStr = self.getLastRandomUserAgent()
-        candidateUserAgentList = list(userAgentList)
-        previousExcludedBool = False
-        if len(candidateUserAgentList) > 1 and lastRandomUserAgentStr in candidateUserAgentList:
-            candidateUserAgentList = [
-                userAgentStr
-                for userAgentStr in candidateUserAgentList
-                if userAgentStr != lastRandomUserAgentStr
-            ]
-            previousExcludedBool = True
-
-        logger.debug(
-            "Random user-agent candidate pool prepared originalPoolSize=%s candidatePoolSize=%s hadLastRandom=%s previousExcluded=%s",
-            len(userAgentList),
-            len(candidateUserAgentList),
-            lastRandomUserAgentStr is not None,
-            previousExcludedBool,
+        selectedUserAgentList = self.chooseRandomUserAgentList(
+            userAgentList,
+            1 if resultCount is None else resultCount,
+            self.getLastRandomUserAgent(),
         )
+        # The next call must differ from the value the caller uses last.
+        self.saveLastRandomUserAgent(selectedUserAgentList[-1])
+        for selectedUserAgentStr in selectedUserAgentList:
+            self.appendUserAgentHistory(selectedUserAgentStr, "random")
+            logger.debug(
+                "Random user-agent selected chromeVersion=%s platformFamily=%s",
+                extractChromeVersionFromUserAgent(selectedUserAgentStr),
+                getDesktopPlatformFamily(selectedUserAgentStr),
+            )
 
-        selectedUserAgentStr = self.chooseRandomUserAgent(candidateUserAgentList)
-        self.saveLastRandomUserAgent(selectedUserAgentStr)
-        self.appendUserAgentHistory(selectedUserAgentStr, "random")
-        logger.debug(
-            "Random user-agent selected chromeVersion=%s platformFamily=%s",
-            extractChromeVersionFromUserAgent(selectedUserAgentStr),
-            getDesktopPlatformFamily(selectedUserAgentStr),
-        )
-        return selectedUserAgentStr
+        return selectedUserAgentList[0] if resultCount is None else selectedUserAgentList
 
     def latestWithTiming(self, count: int | None = None) -> dict[str, Any]:
         resultObject = self.latest(count)
@@ -229,12 +256,15 @@ class ChromeUserAgentPoolService:
         count: int | None = None,
         platformFamilyList: str | Sequence[str] | None = None,
         releaseChannelList: str | Sequence[str] | None = None,
+        *,
+        resultCount: int | None = None,
     ) -> dict[str, Any]:
         resultObject = self.random(
             channelStr=channelStr,
             count=count,
             platformFamilyList=platformFamilyList,
             releaseChannelList=releaseChannelList,
+            resultCount=resultCount,
         )
         return self.buildResultWithTiming(resultObject)
 
@@ -1076,6 +1106,36 @@ class ChromeUserAgentPoolService:
             )
         except AttributeError:
             return []
+
+    def chooseRandomUserAgentList(
+        self,
+        userAgentList: Sequence[str],
+        resultCount: int,
+        previousUserAgentStr: str | None = None,
+    ) -> list[str]:
+        """Choose up to ``resultCount`` different values without starting on the previous one."""
+        remainingUserAgentList = list(dict.fromkeys(userAgentList))
+        firstCandidateUserAgentList = [
+            userAgentStr
+            for userAgentStr in remainingUserAgentList
+            if userAgentStr != previousUserAgentStr
+        ] or remainingUserAgentList
+        logger.debug(
+            "Random user-agent candidate pool prepared originalPoolSize=%s candidatePoolSize=%s hadLastRandom=%s previousExcluded=%s",
+            len(userAgentList),
+            len(firstCandidateUserAgentList),
+            previousUserAgentStr is not None,
+            len(firstCandidateUserAgentList) < len(remainingUserAgentList),
+        )
+
+        selectedUserAgentList = [self.chooseRandomUserAgent(firstCandidateUserAgentList)]
+        remainingUserAgentList.remove(selectedUserAgentList[0])
+        while remainingUserAgentList and len(selectedUserAgentList) < resultCount:
+            selectedUserAgentStr = self.chooseRandomUserAgent(remainingUserAgentList)
+            remainingUserAgentList.remove(selectedUserAgentStr)
+            selectedUserAgentList.append(selectedUserAgentStr)
+
+        return selectedUserAgentList
 
     def chooseRandomUserAgent(self, userAgentList: Sequence[str]) -> str:
         if not userAgentList:

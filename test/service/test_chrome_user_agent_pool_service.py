@@ -250,6 +250,87 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
         self.assertIn("Linux", userAgentStr)
         self.assertNotIn("Windows NT", userAgentStr)
 
+    def testRandomResultCountReturnsDifferentUserAgentsFromOneLookup(self) -> None:
+        service = self.buildService()
+        proxy = service.chromeForTestingVersionProxy
+        with patch.object(
+            proxy, "fetchLatestChannelVersionMap", wraps=proxy.fetchLatestChannelVersionMap
+        ) as fetchMock:
+            userAgentList = service.random(channelStr="Stable", resultCount=5)
+
+        fetchMock.assert_called_once_with()
+        self.assertEqual(5, len(userAgentList))
+        self.assertEqual(5, len(set(userAgentList)))
+        self.assertTrue(all("Chrome/150.0.7871.46" in value for value in userAgentList))
+
+    def testRandomResultCountLargerThanPoolReturnsWholePoolOnce(self) -> None:
+        service = self.buildService()
+        userAgentList = service.random(
+            channelStr="Stable", platformFamilyList="Windows", resultCount=999
+        )
+        poolList = service.getRandomCandidateUserAgentList("Stable", None, "Windows")
+        self.assertEqual(sorted(poolList), sorted(userAgentList))
+
+    def testRandomResultCountDoesNotRepeatAcrossCalls(self) -> None:
+        service = self.buildService()
+        previousUserAgentStr = service.random(channelStr="Stable", platformFamilyList="Windows")
+        for _ in range(30):
+            userAgentList = service.random(
+                channelStr="Stable", platformFamilyList="Windows", resultCount=3
+            )
+            self.assertEqual(3, len(userAgentList))
+            self.assertNotEqual(previousUserAgentStr, userAgentList[0])
+            previousUserAgentStr = userAgentList[-1]
+        self.assertNotEqual(
+            previousUserAgentStr,
+            service.random(channelStr="Stable", platformFamilyList="Windows"),
+        )
+
+    def testRandomResultCountSavesFinalValueAndEveryHistoryRecord(self) -> None:
+        keyValStore = FakeKeyValStoreProxy()
+        service = self.buildService(keyValStore=keyValStore)
+        userAgentList = service.random(resultCount=4)
+        self.assertEqual(
+            userAgentList[-1], keyValStore.store[KEY_VAL_LAST_RANDOM_USER_AGENT_KEY_STR]
+        )
+        self.assertEqual(
+            userAgentList, [recordDict["userAgent"] for recordDict in service.history()]
+        )
+
+    def testRandomResultCountHandlesOneElementPoolAndDuplicateCacheValues(self) -> None:
+        cachedUserAgentStr = (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/150.0.7871.46 Safari/537.36"
+        )
+        service = self.buildService(shouldRaiseBool=True)
+        service.chromeUserAgentPoolRepo.saveUserAgentList([cachedUserAgentStr] * 3)
+        self.assertEqual([cachedUserAgentStr], service.random(resultCount=3))
+        self.assertEqual([cachedUserAgentStr], service.random(resultCount=3))
+        self.assertEqual(cachedUserAgentStr, service.random())
+
+    def testRandomResultCountKeepsCandidateCountSeparate(self) -> None:
+        service = self.buildService()
+        self.assertIsInstance(service.random(count=5), str)
+        userAgentList = service.random(count=2, resultCount=5)
+        self.assertEqual(sorted(service.latest(2)), sorted(userAgentList))
+
+    def testRandomResultCountOfOneStillReturnsList(self) -> None:
+        userAgentList = self.buildService().random(resultCount=1)
+        self.assertIsInstance(userAgentList, list)
+        self.assertEqual(1, len(userAgentList))
+
+    def testRandomResultCountRejectsTextAndSkipsLookupWhenNotPositive(self) -> None:
+        service = self.buildService(shouldRaiseBool=True)
+        for resultCount in (0, -1):
+            with self.subTest(resultCount=resultCount):
+                self.assertEqual([], service.random(resultCount=resultCount))
+        with self.assertRaises(ValueError):
+            service.random(resultCount="2")
+
+    def testRandomWithTimingSupportsResultCount(self) -> None:
+        resultDict = self.buildService().randomWithTiming(resultCount=2)
+        self.assertEqual(2, len(resultDict[TIMING_RESULT_JSON_KEY_STR]))
+
     def testRandomRejectsAmbiguousChannelOptions(self) -> None:
         service = self.buildService()
 

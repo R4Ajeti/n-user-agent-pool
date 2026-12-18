@@ -94,6 +94,7 @@ Required public methods:
 - `latest()`
 - `latest(count)`
 - `random()`
+- `random(resultCount=count)`
 
 Behavior:
 
@@ -102,6 +103,7 @@ Behavior:
 - `random()` returns a random Chrome user-agent string from the latest available generated pool.
 - `random()` must persist the last returned random user-agent string in configured state; use in-memory repo state when Keyval is not configured, and Keyval only when `KEY_VAL_BASE_URL` is explicitly set.
 - `random()` must avoid returning the exact same full user-agent string twice in a row when alternatives exist.
+- `random(resultCount=count)` returns a list of up to `count` different user-agent strings from one pool lookup. The first one differs from the last value returned when alternatives exist, and the last one is persisted as the last returned value. `resultCount` is separate from `count`, which limits the candidate pool.
 - If only one user-agent exists, `random()` may return the same value again, but that edge case must be handled intentionally.
 
 Suggested internal service methods:
@@ -528,6 +530,7 @@ After implementation starts, add useful tests that cover:
 - `latest(count)` handles count larger than the available list safely.
 - `random()` returns a valid user-agent string.
 - `random()` does not return the same user agent twice in a row when alternatives exist.
+- `random(resultCount=count)` returns different values and handles a count larger than the available list safely.
 - The service falls back to cached Keyval data when the remote endpoint fails.
 - Invalid or empty remote responses are handled safely.
 - Keyval keys are descriptive and hashed consistently.
