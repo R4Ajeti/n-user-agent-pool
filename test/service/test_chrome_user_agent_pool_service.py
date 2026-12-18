@@ -1,9 +1,12 @@
 import os
 import random
+import sys
+import tempfile
 import unittest
 import io
 import logging
 from http.client import IncompleteRead
+from pathlib import Path
 from unittest.mock import patch
 
 from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
@@ -24,6 +27,7 @@ from n_user_agent.core.proxy.firebase_realtime_database_history_proxy import (
 )
 from n_user_agent.core.proxy.chrome_for_testing_version_proxy import ChromeForTestingVersionProxyError
 from n_user_agent.core.service.chrome_user_agent_pool_error import ChromeUserAgentPoolUnavailableError
+from n_user_agent.core.repo.chrome_user_agent_pool_repo import ChromeUserAgentPoolRepo
 from n_user_agent.core.service.chrome_user_agent_pool_service import ChromeUserAgentPoolService
 
 
@@ -149,6 +153,7 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
             ),
             keyValStoreProxy=keyValStore or FakeKeyValStoreProxy(),
             firebaseRealtimeDatabaseHistoryProxy=firebaseRealtimeDatabaseHistoryProxy,
+            chromeUserAgentPoolRepo=ChromeUserAgentPoolRepo(),
             randomGenerator=randomGenerator or random.Random(7),
         )
 
@@ -281,9 +286,12 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
         service = self.buildService(keyValStore=keyValStore, shouldRaiseBool=True)
         self.assertEqual("150.0.7871.46", service.latestVersion())
 
-    @patch("n_user_agent.core.proxy.chrome_for_testing_version_proxy.urlopen")
+    @patch("n_user_agent.core.proxy.chrome_for_testing_version_proxy.openHappyEyeballsUrl")
     def testIncompleteChromeResponseUsesCachedPoolAndChannelVersions(self, urlopenMock) -> None:
-        service = ChromeUserAgentPoolService(keyValStoreProxy=FakeKeyValStoreProxy())
+        service = ChromeUserAgentPoolService(
+            keyValStoreProxy=FakeKeyValStoreProxy(),
+            chromeUserAgentPoolRepo=ChromeUserAgentPoolRepo(),
+        )
         cachedUserAgentStr = (
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/150.0.7871.46 Safari/537.36"
@@ -296,9 +304,12 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
         self.assertEqual(cachedUserAgentStr, service.latest())
         self.assertEqual("149.0.7000.1", service.latestVersion("Stable"))
 
-    @patch("n_user_agent.core.proxy.chrome_for_testing_version_proxy.urlopen")
+    @patch("n_user_agent.core.proxy.chrome_for_testing_version_proxy.openHappyEyeballsUrl")
     def testIncompleteChromeResponseWithoutCacheRaisesUnavailable(self, urlopenMock) -> None:
-        service = ChromeUserAgentPoolService(keyValStoreProxy=FakeKeyValStoreProxy())
+        service = ChromeUserAgentPoolService(
+            keyValStoreProxy=FakeKeyValStoreProxy(),
+            chromeUserAgentPoolRepo=ChromeUserAgentPoolRepo(),
+        )
         responseMock = urlopenMock.return_value.__enter__.return_value
         responseMock.read.side_effect = IncompleteRead(b'{"', 32)
 
@@ -407,6 +418,70 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
         self.assertIn("https://api.keyval.org/get/fake-", logTextStr)
         self.assertIn("operation=random", logTextStr)
         self.assertRegex(logTextStr, r"Total run time: \d+\.\d{2} seconds operation=random")
+
+
+
+class ChromeUserAgentPoolCacheFileTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporaryDirectory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporaryDirectory.cleanup)
+        self.cacheFilePath = Path(self.temporaryDirectory.name) / "pool.json"
+
+    def buildService(self, shouldRaiseBool=False):
+        environmentDict = {"USER_AGENT_POOL_CACHE_FILE": str(self.cacheFilePath)}
+        with patch.dict(os.environ, environmentDict):
+            return ChromeUserAgentPoolService(
+                chromeForTestingVersionProxy=FakeChromeForTestingVersionProxy(
+                    versionList=["150.0.7871.46"],
+                    channelVersionMap={"Stable": "150.0.7871.46"},
+                    shouldRaiseBool=shouldRaiseBool,
+                ),
+                keyValStoreProxy=FakeKeyValStoreProxy(),
+                randomGenerator=random.Random(7),
+            )
+
+    def testNewServiceFallsBackToPoolSavedByEarlierService(self) -> None:
+        firstUserAgentStr = self.buildService().random(channelStr="Stable")
+        self.assertIn("Chrome/150.0.7871.46", self.buildService().latest())
+        self.assertTrue(self.cacheFilePath.exists())
+
+        offlineService = self.buildService(shouldRaiseBool=True)
+        self.assertIn("Chrome/150.0.7871.46", offlineService.random(channelStr="Stable"))
+        self.assertIn("Chrome/150.0.7871.46", offlineService.latest())
+        self.assertIn("Chrome/150.0.7871.46", firstUserAgentStr)
+
+    def testOfflineServiceWithoutSavedPoolStillRaises(self) -> None:
+        with self.assertRaises(ChromeUserAgentPoolUnavailableError):
+            self.buildService(shouldRaiseBool=True).random(channelStr="Stable")
+
+    def testCacheFileEnvironmentChoosesThePath(self) -> None:
+        with patch.dict(os.environ, {"USER_AGENT_POOL_CACHE_FILE": str(self.cacheFilePath)}):
+            service = ChromeUserAgentPoolService(keyValStoreProxy=FakeKeyValStoreProxy())
+        self.assertEqual(self.cacheFilePath, service.chromeUserAgentPoolRepo.cacheFilePath)
+
+    def testMemoryBackendKeepsThePoolOffDisk(self) -> None:
+        environmentDict = {
+            "USER_AGENT_POOL_CACHE_BACKEND": "memory",
+            "USER_AGENT_POOL_CACHE_FILE": str(self.cacheFilePath),
+        }
+        with patch.dict(os.environ, environmentDict):
+            service = ChromeUserAgentPoolService(keyValStoreProxy=FakeKeyValStoreProxy())
+        self.assertIsNone(service.chromeUserAgentPoolRepo.cacheFilePath)
+
+    def testUnsetEnvironmentUsesTheUserCacheDirectory(self) -> None:
+        environmentDict = {"USER_AGENT_POOL_CACHE_BACKEND": "", "USER_AGENT_POOL_CACHE_FILE": ""}
+        homePath = Path(self.temporaryDirectory.name)
+        with patch.dict(os.environ, environmentDict), patch(
+            "n_user_agent.core.helper.user_cache_directory_helper.Path.home", return_value=homePath
+        ):
+            cacheFilePath = ChromeUserAgentPoolService(
+                keyValStoreProxy=FakeKeyValStoreProxy(),
+                chromeUserAgentPoolRepo=ChromeUserAgentPoolRepo(),
+            ).resolveChromeUserAgentPoolCacheFilePath()
+        self.assertEqual("chrome_user_agent_pool_cache.json", cacheFilePath.name)
+        self.assertEqual("n-user-agent", cacheFilePath.parent.name)
+        if sys.platform == "darwin":
+            self.assertEqual(homePath / "Library" / "Caches" / "n-user-agent", cacheFilePath.parent)
 
 
 if __name__ == "__main__":

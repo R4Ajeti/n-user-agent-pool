@@ -4,7 +4,7 @@ import json
 from collections.abc import Mapping
 from http.client import HTTPException
 from typing import Any
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from n_log_forge import getLogger
 
@@ -20,6 +20,7 @@ from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     LOGGER_LEVEL_ENV_STR,
     PACKAGE_USER_AGENT_STR,
 )
+from n_user_agent.core.helper.happy_eyeballs_connection_helper import openHappyEyeballsUrl
 from n_user_agent.core.helper.logger_config_helper import configureLoggingFromEnv
 
 
@@ -91,7 +92,7 @@ class ChromeForTestingVersionProxy:
         )
 
         try:
-            with urlopen(requestObject, timeout=self.timeoutSecondInt) as responseObject:
+            with openHappyEyeballsUrl(requestObject, timeout=self.timeoutSecondInt) as responseObject:
                 rawPayloadByte = responseObject.read()
                 logger.debug(
                     "Chrome for Testing JSON request success url=%s byteCount=%s",

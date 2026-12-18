@@ -1,4 +1,7 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from n_user_agent.core.repo.chrome_user_agent_pool_repo import ChromeUserAgentPoolRepo
 
@@ -31,6 +34,59 @@ class ChromeUserAgentPoolRepoTest(unittest.TestCase):
 
         self.assertEqual("latest", repo.getLastCallTiming()["operation"])
         self.assertEqual("latest", repo.getCallTimingList()[0]["operation"])
+
+
+    def testRepoWithoutCacheFileWritesNothing(self) -> None:
+        repo = ChromeUserAgentPoolRepo()
+        repo.saveUserAgentList(["ua-1"])
+        self.assertIsNone(repo.cacheFilePath)
+
+
+class ChromeUserAgentPoolRepoCacheFileTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporaryDirectory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporaryDirectory.cleanup)
+        self.cacheFilePath = Path(self.temporaryDirectory.name) / "nested" / "pool.json"
+
+    def testNewRepoLoadsValuesSavedByAnotherRepo(self) -> None:
+        firstRepo = ChromeUserAgentPoolRepo(cacheFilePath=self.cacheFilePath)
+        firstRepo.saveUserAgentList(["ua-1", "ua-2"])
+        firstRepo.saveChannelVersionMap({"Stable": "150.0.7871.46"})
+        firstRepo.saveLastRandomUserAgent("ua-1")
+
+        secondRepo = ChromeUserAgentPoolRepo(cacheFilePath=self.cacheFilePath)
+        self.assertEqual(["ua-1", "ua-2"], secondRepo.getUserAgentList())
+        self.assertEqual({"Stable": "150.0.7871.46"}, secondRepo.getChannelVersionMap())
+        self.assertIsNone(secondRepo.getLastRandomUserAgent())
+
+    def testSaveKeepsTheValueAnotherRepoSaved(self) -> None:
+        ChromeUserAgentPoolRepo(cacheFilePath=self.cacheFilePath).saveChannelVersionMap({"Beta": "151.0.1.2"})
+        staleRepo = ChromeUserAgentPoolRepo(cacheFilePath=Path(self.temporaryDirectory.name) / "absent.json")
+        staleRepo._cacheFilePath = self.cacheFilePath
+        staleRepo.saveUserAgentList(["ua-1"])
+
+        cacheDict = json.loads(self.cacheFilePath.read_text(encoding="utf-8"))
+        self.assertEqual({"Beta": "151.0.1.2"}, cacheDict["channelVersionMap"])
+        self.assertEqual(["ua-1"], cacheDict["userAgentList"])
+
+    def testUnreadableOrWrongShapedFileIsIgnored(self) -> None:
+        self.cacheFilePath.parent.mkdir(parents=True)
+        for contentStr in ["{not json", "[1, 2]", '{"userAgentList": "ua", "channelVersionMap": [1]}']:
+            self.cacheFilePath.write_text(contentStr, encoding="utf-8")
+            repo = ChromeUserAgentPoolRepo(cacheFilePath=self.cacheFilePath)
+            self.assertEqual([], repo.getUserAgentList())
+            self.assertEqual({}, repo.getChannelVersionMap())
+
+        self.cacheFilePath.write_text('{"userAgentList": ["ua-1", 7]}', encoding="utf-8")
+        self.assertEqual(["ua-1"], ChromeUserAgentPoolRepo(cacheFilePath=self.cacheFilePath).getUserAgentList())
+
+    def testUnwritableLocationKeepsValuesInMemory(self) -> None:
+        blockingFilePath = Path(self.temporaryDirectory.name) / "blocking"
+        blockingFilePath.write_text("", encoding="utf-8")
+        repo = ChromeUserAgentPoolRepo(cacheFilePath=blockingFilePath / "pool.json")
+        repo.saveUserAgentList(["ua-1"])
+        self.assertEqual(["ua-1"], repo.getUserAgentList())
+        self.assertEqual(["blocking"], [path.name for path in Path(self.temporaryDirectory.name).iterdir()])
 
 
 if __name__ == "__main__":

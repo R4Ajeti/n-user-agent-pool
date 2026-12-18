@@ -122,10 +122,32 @@ Chrome for Testing calls are implemented only in
 `n_user_agent/core/proxy/chrome_for_testing_version_proxy.py`. Services call
 that proxy instead of calling external URLs directly.
 
+Requests race the host's IPv6 and IPv4 addresses (RFC 8305 "Happy Eyeballs"):
+the next address starts after 0.25 seconds, or at once when the earlier ones
+failed. A network with broken IPv6 therefore no longer stalls each request for
+the full 10-second timeout per address.
+
 If a feed is unavailable or its download is interrupted, the service uses the
 cached user-agent pool for build lookups and the cached version map for channel
 lookups. If the required cache has no usable data, the service raises
 `ChromeUserAgentPoolUnavailableError`.
+
+## Local Cache File
+
+By default the user-agent pool and the channel version map are also saved to a
+JSON file, so a new process can fall back to the last values any process
+fetched. The file is only a fallback: every lookup still asks Chrome for Testing
+first.
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `USER_AGENT_POOL_CACHE_BACKEND` | `file` keeps the cache file; `memory` keeps the pool for the current service instance only | `file` |
+| `USER_AGENT_POOL_CACHE_FILE` | Path of the cache file | `~/Library/Caches/n-user-agent/chrome_user_agent_pool_cache.json` on macOS, `$XDG_CACHE_HOME` or `~/.cache` on Linux, `%LOCALAPPDATA%` on Windows |
+
+An unreadable or malformed file is ignored, and a file that cannot be written
+leaves the values in memory. The last `random()` result is not written to the
+file. Pass `chromeUserAgentPoolRepo=ChromeUserAgentPoolRepo()` to keep a service
+in memory regardless of the environment.
 
 ## Keyval Persistence
 

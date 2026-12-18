@@ -5,6 +5,7 @@ import secrets
 import time
 from collections import defaultdict
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any, TypeVar
 
 from n_log_forge import getLogger
@@ -43,12 +44,19 @@ from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     USER_AGENT_HISTORY_USER_AGENT_JSON_KEY_STR,
     USER_AGENT_JSON_KEY_STR,
     USER_AGENT_LIST_JSON_KEY_STR,
+    USER_AGENT_POOL_CACHE_BACKEND_ENV_STR,
+    USER_AGENT_POOL_CACHE_DEFAULT_BACKEND_STR,
+    USER_AGENT_POOL_CACHE_DIRECTORY_NAME_STR,
+    USER_AGENT_POOL_CACHE_FILE_ENV_STR,
+    USER_AGENT_POOL_CACHE_FILE_NAME_STR,
+    USER_AGENT_POOL_CACHE_MEMORY_BACKEND_STR,
 )
 from n_user_agent.core.helper.dotted_version_format_helper import (
     isValidDottedVersion,
     sortDottedVersionList,
 )
 from n_user_agent.core.helper.logger_config_helper import configureLoggingFromEnv
+from n_user_agent.core.helper.user_cache_directory_helper import getUserCacheDirectoryPath
 from n_user_agent.core.helper.user_agent_format_helper import (
     buildChromeUserAgent,
     extractChromeVersionFromUserAgent,
@@ -109,13 +117,16 @@ class ChromeUserAgentPoolService:
         self.firebaseFirestoreHistoryProxy = (
             firebaseFirestoreHistoryProxy or FirebaseFirestoreHistoryProxy()
         )
-        self.chromeUserAgentPoolRepo = chromeUserAgentPoolRepo or ChromeUserAgentPoolRepo()
+        self.chromeUserAgentPoolRepo = chromeUserAgentPoolRepo or ChromeUserAgentPoolRepo(
+            cacheFilePath=self.resolveChromeUserAgentPoolCacheFilePath()
+        )
         self.userAgentHistoryRepo = userAgentHistoryRepo or UserAgentHistoryRepo()
         self.randomGenerator = randomGenerator or secrets.SystemRandom()
         logger.debug(
-            "Chrome user-agent pool service initialized randomGenerator=%s historyBackend=%s",
+            "Chrome user-agent pool service initialized randomGenerator=%s historyBackend=%s cacheFile=%s",
             type(self.randomGenerator).__name__,
             self.resolveUserAgentHistoryBackend(),
+            getattr(self.chromeUserAgentPoolRepo, "cacheFilePath", None),
         )
 
     def latest(self, count: int | None = None) -> str | list[str]:
@@ -714,6 +725,24 @@ class ChromeUserAgentPoolService:
             return USER_AGENT_HISTORY_DEFAULT_BACKEND_STR
 
         return backendStr.strip().lower()
+
+    def resolveChromeUserAgentPoolCacheFilePath(self) -> Path | None:
+        """The file that keeps the pool between processes, or None to keep it in memory."""
+        backendStr = (os.getenv(USER_AGENT_POOL_CACHE_BACKEND_ENV_STR) or "").strip().lower()
+        if (backendStr or USER_AGENT_POOL_CACHE_DEFAULT_BACKEND_STR) == USER_AGENT_POOL_CACHE_MEMORY_BACKEND_STR:
+            return None
+
+        cacheFileStr = (os.getenv(USER_AGENT_POOL_CACHE_FILE_ENV_STR) or "").strip()
+        if cacheFileStr:
+            return Path(cacheFileStr).expanduser()
+
+        try:
+            cacheDirectoryPath = getUserCacheDirectoryPath(USER_AGENT_POOL_CACHE_DIRECTORY_NAME_STR)
+        except RuntimeError:
+            logger.debug("Chrome user-agent pool cache kept in memory reason=no_home_directory")
+            return None
+
+        return cacheDirectoryPath / USER_AGENT_POOL_CACHE_FILE_NAME_STR
 
     def safeAppendFirebaseRealtimeDatabaseHistory(
         self,
