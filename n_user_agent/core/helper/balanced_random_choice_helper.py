@@ -21,11 +21,12 @@ def iterateShuffledByGroup(
     while remainingMap:
         roundGroupList = list(remainingMap)
         while roundGroupList:
-            group = randomGenerator.choice(roundGroupList)
+            group = _chooseOne(roundGroupList, randomGenerator)
             roundGroupList.remove(group)
-            value = randomGenerator.choice(remainingMap[group])
-            remainingMap[group].remove(value)
-            if not remainingMap[group]:
+            groupValueList = remainingMap[group]
+            value = _chooseOne(groupValueList, randomGenerator)
+            groupValueList.remove(value)
+            if not groupValueList:
                 del remainingMap[group]
             yield value
 
@@ -37,9 +38,16 @@ def chooseLeastUsed(
 ) -> ValueType:
     """Choose at random among the values used least so far, and count this use."""
     candidateList = list(valueList)
-    leastUseInt = min(useCounter[value] for value in candidateList)
-    selectedValue = randomGenerator.choice(
-        [value for value in candidateList if useCounter[value] == leastUseInt]
+    useCountList = [useCounter[value] for value in candidateList]
+    leastUseInt = min(useCountList)
+    selectedValue = _chooseOne(
+        [value for value, useInt in zip(candidateList, useCountList) if useInt == leastUseInt],
+        randomGenerator,
     )
     useCounter[selectedValue] += 1
     return selectedValue
+
+
+def _chooseOne(valueList: list[ValueType], randomGenerator: Any) -> ValueType:
+    """Choose a value at random; a generator may be slow, so it is not asked about one value."""
+    return valueList[0] if len(valueList) == 1 else randomGenerator.choice(valueList)

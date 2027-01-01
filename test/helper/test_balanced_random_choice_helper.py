@@ -48,6 +48,22 @@ class BalancedRandomChoiceHelperTest(unittest.TestCase):
                 self.assertEqual({"a", "b", "c"}, set(resultList[4:]))
                 self.assertEqual(Counter({"a": 3, "b": 3, "c": 3}), useCounter)
 
+    def testOnlyValueIsChosenWithoutAskingTheGenerator(self) -> None:
+        class FailingRandom:
+            def choice(self, valueList):
+                raise AssertionError(f"asked to choose from {valueList}")
+
+        self.assertEqual(
+            ["a1", "b1"],
+            sorted(iterateShuffledByGroup(["a1"], str, FailingRandom()))
+            + sorted(iterateShuffledByGroup(["b1"], lambda valueStr: valueStr[0], FailingRandom())),
+        )
+        useCounter = Counter({"a": 1})
+        self.assertEqual("b", chooseLeastUsed(["a", "b"], useCounter, FailingRandom()))
+        self.assertEqual(Counter({"a": 1, "b": 1}), useCounter)
+        with self.assertRaises(AssertionError):
+            chooseLeastUsed(["a", "b"], useCounter, FailingRandom())
+
     def testEveryEquallyUsedValueCanBeChosen(self) -> None:
         self.assertEqual(
             {"a", "b", "c"},

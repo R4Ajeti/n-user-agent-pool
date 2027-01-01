@@ -55,7 +55,10 @@ class KeyValStoreProxyTest(unittest.TestCase):
         self.assertFalse(proxy.setValue("user_agent_pool_latest_user_agent_list", "[]"))
 
     def testBuildKeyUrlUsesHashedKey(self) -> None:
-        proxy = KeyValStoreProxy(baseUrlStr="https://keyval.example.invalid/store")
+        # An empty namespace, so one set in the environment does not change the hash.
+        proxy = KeyValStoreProxy(
+            baseUrlStr="https://keyval.example.invalid/store", authTokenStr="", namespaceStr=""
+        )
         keyStr = "user_agent_pool_last_random_user_agent"
         self.assertEqual(
             f"https://keyval.example.invalid/store/{hashKeyValKey(keyStr)}",
@@ -64,7 +67,9 @@ class KeyValStoreProxyTest(unittest.TestCase):
 
     def testBuildSafeKeyUrlForLogRemovesQueryString(self) -> None:
         proxy = KeyValStoreProxy(
-            baseUrlStr="https://keyval.example.invalid/store?token=fake-token"
+            baseUrlStr="https://keyval.example.invalid/store?token=fake-token",
+            authTokenStr="",
+            namespaceStr="",
         )
         keyStr = "user_agent_pool_last_random_user_agent"
         self.assertEqual(
@@ -189,6 +194,79 @@ class KeyValStoreProxyTest(unittest.TestCase):
 
         self.assertEqual("chunked:3", proxy.valueByKeyDict[keyStr])
         self.assertEqual(payloadDict, proxy.getJson(keyStr))
+
+    def testMalformedChunkMarkerIsACacheMiss(self) -> None:
+        proxy = RecordingPublicKeyValStoreProxy()
+        # "²" and "٣" are digits to str.isdigit(), and int() rejects a number this long.
+        for markerStr in (
+            "chunked:",
+            "chunked:abc",
+            "chunked:-1",
+            "chunked: 2",
+            "chunked:²",
+            "chunked:٣",
+            "chunked:" + "9" * 5000,
+        ):
+            with self.subTest(marker=markerStr[:20]):
+                proxy.valueByKeyDict["key"] = markerStr
+                self.assertIsNone(proxy.getLargeValue("key"))
+                self.assertIsNone(proxy.getJson("key"))
+
+    def testChunkMarkerWithAMissingChunkIsACacheMiss(self) -> None:
+        proxy = RecordingPublicKeyValStoreProxy()
+        proxy.setLargeValue("key", "x" * 300)
+        del proxy.valueByKeyDict["key_chunk_1"]
+        self.assertIsNone(proxy.getLargeValue("key"))
+
+    @patch("n_user_agent.core.proxy.key_val_store_proxy.openHappyEyeballsUrl")
+    def testPublicResponseThatIsNotAnObjectRaisesProxyError(self, urlOpenMock) -> None:
+        proxy = KeyValStoreProxy(
+            baseUrlStr=KEY_VAL_PUBLIC_BASE_URL_STR, authTokenStr="", namespaceStr="unit-test"
+        )
+        for responseStr in ("[1, 2]", '"text"', "7", "null", "{not json"):
+            with self.subTest(response=responseStr):
+                urlOpenMock.return_value = FakeHttpResponse(responseStr)
+                with self.assertRaises(KeyValStoreProxyError):
+                    proxy.getValue("key")
+                with self.assertRaises(KeyValStoreProxyError):
+                    proxy.setValue("key", "value")
+
+    @patch("n_user_agent.core.proxy.key_val_store_proxy.json.dumps")
+    def testJsonIsNotSerializedForAStoreThatIsOff(self, dumpsMock) -> None:
+        for proxy in (
+            KeyValStoreProxy(baseUrlStr="", authTokenStr=""),
+            KeyValStoreProxy(
+                baseUrlStr=KEY_VAL_PUBLIC_BASE_URL_STR, authTokenStr="", namespaceStr=""
+            ),
+        ):
+            with self.subTest(baseUrl=proxy.baseUrlStr):
+                self.assertFalse(proxy.isConfigured())
+                self.assertFalse(proxy.setJson("key", {"userAgentList": ["value"]}))
+        dumpsMock.assert_not_called()
+        self.assertTrue(RecordingPublicKeyValStoreProxy().isConfigured())
+        self.assertTrue(
+            KeyValStoreProxy(
+                baseUrlStr="https://keyval.example.invalid", authTokenStr="", namespaceStr=""
+            ).isConfigured()
+        )
+
+    def testSubclassThatKeepsValuesItselfStillGetsJsonWrites(self) -> None:
+        class MemoryKeyValStoreProxy(KeyValStoreProxy):
+            def __init__(self) -> None:
+                super().__init__(baseUrlStr="", authTokenStr="")
+                self.valueByKeyDict: dict[str, str] = {}
+
+            def getValue(self, keyStr):
+                return self.valueByKeyDict.get(keyStr)
+
+            def setValue(self, keyStr, valueStr):
+                self.valueByKeyDict[keyStr] = valueStr
+                return True
+
+        proxy = MemoryKeyValStoreProxy()
+        self.assertFalse(proxy.isConfigured())
+        self.assertTrue(proxy.setJson("key", {"userAgentList": ["value"]}))
+        self.assertEqual({"userAgentList": ["value"]}, proxy.getJson("key"))
 
     def testRejectedChunkStopsTheWriteBeforeTheMarker(self) -> None:
         proxy = RecordingPublicKeyValStoreProxy()

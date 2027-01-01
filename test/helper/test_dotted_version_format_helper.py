@@ -32,6 +32,16 @@ class DottedVersionFormatHelperTest(unittest.TestCase):
             ),
         )
 
+    def testVersionPartOfAbsurdLengthIsInvalid(self) -> None:
+        # int() refuses a number of thousands of digits, so such a part must not reach it.
+        self.assertTrue(isValidDottedVersion("150.0.7871." + "9" * 10))
+        for versionStr in ("150.0.7871." + "9" * 11, "1" * 5000 + ".0.1", "150.0." + "9" * 5000):
+            with self.subTest(charCount=len(versionStr)):
+                self.assertFalse(isValidDottedVersion(versionStr))
+                self.assertEqual(
+                    ["150.0.7871.46"], sortDottedVersionList(["150.0.7871.46", versionStr])
+                )
+
     def testGetDottedVersionSortKeyRejectsInvalidVersion(self) -> None:
         with self.assertRaises(ValueError):
             getDottedVersionSortKey("not-a-version")

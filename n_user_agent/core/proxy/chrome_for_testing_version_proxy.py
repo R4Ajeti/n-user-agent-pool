@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.client import HTTPException
-from typing import Any
+from typing import Any, TypeVar
 from urllib.request import Request
 
 from n_log_forge import getLogger
@@ -31,6 +31,7 @@ from n_user_agent.core.helper.http_response_helper import (
 from n_user_agent.core.helper.logger_config_helper import configureLoggingFromEnv
 
 
+ValueType = TypeVar("ValueType")
 logger = getLogger(
     f"{CORE_LOGGER_NAME_STR}.{__name__.removeprefix('n_user_agent.')}"
 )
@@ -45,6 +46,8 @@ class _FeedResponse:
     bodyByte: bytes
     requestedAtSecondFloat: float
     freshSecondInt: int
+    # What was extracted from each part of the body, so a reused response is parsed once.
+    extractedValueByKeyDict: dict[str, Any] = field(default_factory=dict, compare=False)
 
     def isFresh(self, nowSecondFloat: float) -> bool:
         # The lower bound drops the response when the system clock was set back.
@@ -55,7 +58,8 @@ class ChromeForTestingVersionProxy:
     """Reads the Chrome for Testing feeds.
 
     Each instance reuses a feed response for as long as its server allows, at most
-    ``CHROME_FOR_TESTING_MAX_REUSE_SECOND_INT``. A new instance always downloads.
+    ``CHROME_FOR_TESTING_MAX_REUSE_SECOND_INT``, and parses it once. A new instance
+    always downloads.
     """
 
     def __init__(
@@ -88,8 +92,13 @@ class ChromeForTestingVersionProxy:
             "Chrome for Testing latest patch version fetch requested url=%s",
             self.latestPatchVersionUrlStr,
         )
-        payloadDict = self.fetchJsonPayload(self.latestPatchVersionUrlStr)
-        versionList = self.extractChromeVersionList(payloadDict)
+        versionList = list(
+            self._fetchExtractedValue(
+                self.latestPatchVersionUrlStr,
+                CHROME_FOR_TESTING_BUILDS_KEY_STR,
+                self.extractChromeVersionList,
+            )
+        )
         logger.debug(
             "Chrome for Testing latest patch version fetch parsed rawVersionCount=%s",
             len(versionList),
@@ -101,8 +110,13 @@ class ChromeForTestingVersionProxy:
             "Chrome for Testing channel version fetch requested url=%s",
             self.lastKnownGoodVersionUrlStr,
         )
-        payloadDict = self.fetchJsonPayload(self.lastKnownGoodVersionUrlStr)
-        channelVersionMap = self.extractChannelVersionMap(payloadDict)
+        channelVersionMap = dict(
+            self._fetchExtractedValue(
+                self.lastKnownGoodVersionUrlStr,
+                CHROME_FOR_TESTING_CHANNELS_KEY_STR,
+                self.extractChannelVersionMap,
+            )
+        )
         logger.debug(
             "Chrome for Testing channel version fetch parsed channelVersionMap=%s",
             channelVersionMap,
@@ -110,8 +124,11 @@ class ChromeForTestingVersionProxy:
         return channelVersionMap
 
     def fetchJsonPayload(self, urlStr: str) -> dict[str, Any]:
-        feedResponse = self._feedResponseByUrlDict.get(urlStr)
-        if feedResponse is not None and feedResponse.isFresh(self.currentTimeFunc()):
+        return self._readFeedResponse(urlStr)[1]
+
+    def _readFeedResponse(self, urlStr: str) -> tuple[_FeedResponse, dict[str, Any]]:
+        feedResponse = self._getFreshFeedResponse(urlStr)
+        if feedResponse is not None:
             logger.debug("Chrome for Testing JSON response reused url=%s", urlStr)
         else:
             feedResponse = self._downloadFeedResponse(urlStr)
@@ -119,7 +136,43 @@ class ChromeForTestingVersionProxy:
         payloadDict = self._parseJsonPayload(urlStr, feedResponse.bodyByte)
         # Stored after parsing, so the next call asks again for an unreadable response.
         self._feedResponseByUrlDict[urlStr] = feedResponse
-        return payloadDict
+        return feedResponse, payloadDict
+
+    def _getFreshFeedResponse(self, urlStr: str) -> _FeedResponse | None:
+        feedResponse = self._feedResponseByUrlDict.get(urlStr)
+        if feedResponse is not None and feedResponse.isFresh(self.currentTimeFunc()):
+            return feedResponse
+
+        return None
+
+    def _fetchExtractedValue(
+        self,
+        urlStr: str,
+        payloadKeyStr: str,
+        extractFunc: Callable[[dict[str, Any]], ValueType],
+    ) -> ValueType:
+        """Return what ``extractFunc`` reads from the ``payloadKeyStr`` part of a feed.
+
+        A reused response is parsed once: later calls get the value extracted then,
+        which the caller copies before handing it out.
+        """
+        # A fetchJsonPayload that a subclass or a test replaced reads the feed its own
+        # way, so it is asked on every lookup.
+        if getattr(self.fetchJsonPayload, "__func__", None) is not _BASE_FETCH_JSON_PAYLOAD_FUNC:
+            return extractFunc(self.fetchJsonPayload(urlStr))
+
+        feedResponse = self._getFreshFeedResponse(urlStr)
+        if feedResponse is None or payloadKeyStr not in feedResponse.extractedValueByKeyDict:
+            feedResponse, payloadDict = self._readFeedResponse(urlStr)
+            feedResponse.extractedValueByKeyDict[payloadKeyStr] = extractFunc(payloadDict)
+        else:
+            logger.debug(
+                "Chrome for Testing extracted value reused url=%s payloadKey=%s",
+                urlStr,
+                payloadKeyStr,
+            )
+
+        return feedResponse.extractedValueByKeyDict[payloadKeyStr]
 
     def _downloadFeedResponse(self, urlStr: str) -> _FeedResponse:
         logger.debug("Chrome for Testing JSON request start url=%s", urlStr)
@@ -234,3 +287,8 @@ class ChromeForTestingVersionProxy:
             len(channelVersionMap),
         )
         return channelVersionMap
+
+
+# The feed reader as this module wrote it. Looked up here once, so that a replacement
+# set on the class later is still told apart from it.
+_BASE_FETCH_JSON_PAYLOAD_FUNC = ChromeForTestingVersionProxy.fetchJsonPayload

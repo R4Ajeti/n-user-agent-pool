@@ -4,17 +4,20 @@ import re
 from typing import TypeGuard
 
 from n_user_agent.core.constant.chrome_user_agent_pool_constant import CHROME_USER_AGENT_TEMPLATE_STR
-from n_user_agent.core.helper.dotted_version_format_helper import isValidDottedVersion
+from n_user_agent.core.helper.dotted_version_format_helper import (
+    DOTTED_VERSION_PATTERN_STR,
+    isValidDottedVersion,
+)
 
 
-_CHROME_VERSION_PATTERN = re.compile(r"\bChrome/([0-9]+(?:\.[0-9]+){2,3})\b")
+_CHROME_VERSION_PATTERN = re.compile(rf"\bChrome/({DOTTED_VERSION_PATTERN_STR})\b")
 # Exactly what the template produces. The platform part is printable ASCII without
 # parentheses, so a value read from a shared cache cannot carry a line break or an
 # extra field.
 _CHROME_USER_AGENT_PATTERN = re.compile(
     re.escape(CHROME_USER_AGENT_TEMPLATE_STR)
     .replace(re.escape("{platformFragment}"), r"([\x20-\x27\x2a-\x7e]+)")
-    .replace(re.escape("{chromeVersion}"), r"([0-9]+(?:\.[0-9]+){2,3})")
+    .replace(re.escape("{chromeVersion}"), f"({DOTTED_VERSION_PATTERN_STR})")
 )
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Mapping
 
 from n_user_agent.core.constant.chrome_user_agent_pool_constant import MAX_RECORD_COUNT_INT
@@ -7,20 +8,14 @@ from n_user_agent.core.constant.chrome_user_agent_pool_constant import MAX_RECOR
 
 class UserAgentHistoryRepo:
     def __init__(self) -> None:
-        self._historyRecordList: list[dict[str, object]] = []
+        self._historyRecordDeque: deque[dict[str, object]] = deque(maxlen=MAX_RECORD_COUNT_INT)
 
     def appendHistoryRecord(self, historyRecordDict: Mapping[str, object]) -> None:
-        self._historyRecordList.append(dict(historyRecordDict))
-        del self._historyRecordList[:-MAX_RECORD_COUNT_INT]
+        self._historyRecordDeque.append(dict(historyRecordDict))
 
     def getHistoryRecordList(self, count: int | None = None) -> list[dict[str, object]]:
-        if count is None:
-            return [dict(historyRecordDict) for historyRecordDict in self._historyRecordList]
+        historyRecordList = list(self._historyRecordDeque)
+        if count is not None:
+            historyRecordList = historyRecordList[-count:] if count > 0 else []
 
-        if count <= 0:
-            return []
-
-        return [
-            dict(historyRecordDict)
-            for historyRecordDict in self._historyRecordList[-count:]
-        ]
+        return [dict(historyRecordDict) for historyRecordDict in historyRecordList]

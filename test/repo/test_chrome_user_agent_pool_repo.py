@@ -89,6 +89,50 @@ class ChromeUserAgentPoolRepoCacheFileTest(unittest.TestCase):
         cacheDict = json.loads(self.cacheFilePath.read_text(encoding="utf-8"))
         self.assertEqual(["ua-1"], cacheDict["userAgentList"])
 
+    def testUnchangedFileIsNotReadAgain(self) -> None:
+        repo = ChromeUserAgentPoolRepo(cacheFilePath=self.cacheFilePath)
+        repo.saveUserAgentList(["ua-1"])
+        with patch(
+            "n_user_agent.core.repo.chrome_user_agent_pool_repo.json.loads", wraps=json.loads
+        ) as loadsMock:
+            repo.saveUserAgentList(["ua-1"])
+            repo.saveChannelVersionMap({"Stable": "150.0.7871.46"})
+            repo.saveChannelVersionMap({"Stable": "150.0.7871.46"})
+        loadsMock.assert_not_called()
+        cacheDict = json.loads(self.cacheFilePath.read_text(encoding="utf-8"))
+        self.assertEqual(
+            {"userAgentList": ["ua-1"], "channelVersionMap": {"Stable": "150.0.7871.46"}},
+            cacheDict,
+        )
+
+    def testFileChangedByAnotherRepoIsReadAgain(self) -> None:
+        repo = ChromeUserAgentPoolRepo(cacheFilePath=self.cacheFilePath)
+        repo.saveUserAgentList(["ua-1"])
+        otherRepo = ChromeUserAgentPoolRepo(cacheFilePath=self.cacheFilePath)
+        otherRepo.saveChannelVersionMap({"Beta": "151.0.1.2"})
+        otherRepo.saveUserAgentList(["ua-9"])
+
+        # The other repo's map stays, and the list it replaced is written again.
+        repo.saveUserAgentList(["ua-1"])
+        cacheDict = json.loads(self.cacheFilePath.read_text(encoding="utf-8"))
+        self.assertEqual(
+            {"userAgentList": ["ua-1"], "channelVersionMap": {"Beta": "151.0.1.2"}}, cacheDict
+        )
+
+    def testSaveThatFailedIsTriedAgain(self) -> None:
+        repo = ChromeUserAgentPoolRepo(cacheFilePath=self.cacheFilePath)
+        repo.saveUserAgentList(["ua-1"])
+        with patch(
+            "n_user_agent.core.repo.chrome_user_agent_pool_repo.os.replace", side_effect=OSError
+        ):
+            repo.saveUserAgentList(["ua-2"])
+        self.assertEqual(["ua-2"], repo.getUserAgentList())
+        self.assertEqual(["pool.json"], [path.name for path in self.cacheFilePath.parent.iterdir()])
+
+        repo.saveUserAgentList(["ua-2"])
+        cacheDict = json.loads(self.cacheFilePath.read_text(encoding="utf-8"))
+        self.assertEqual(["ua-2"], cacheDict["userAgentList"])
+
     def testUnreadableOrWrongShapedFileIsIgnored(self) -> None:
         self.cacheFilePath.parent.mkdir(parents=True)
         for contentStr in ["{not json", "[1, 2]", '{"userAgentList": "ua", "channelVersionMap": [1]}']:

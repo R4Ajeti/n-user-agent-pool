@@ -4,6 +4,7 @@ import socket
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 from n_user_agent.core.proxy.chrome_for_testing_version_proxy import (
     ChromeForTestingVersionProxy,
@@ -186,6 +187,84 @@ class ChromeForTestingFeedDownloadTest(unittest.TestCase):
         proxy.fetchJsonPayload(feedServer.urlStr)["channels"].clear()
         self.assertEqual({"Stable": "150.0.7871.46"}, proxy.fetchLatestChannelVersionMap())
         self.assertEqual(1, len(feedServer.requestHeaderList))
+
+    def testReusedResponseIsParsedOnceForEachFeed(self) -> None:
+        bodyByte = json.dumps(
+            {
+                "builds": {"150.0.7871": {"version": "150.0.7871.46"}},
+                "channels": {"Stable": {"version": "150.0.7871.46"}},
+            }
+        ).encode()
+        feedServer = FeedServer(self, (bodyByte, {"Cache-Control": "max-age=600"}))
+        proxy = self.buildProxy(feedServer)
+        with patch(
+            "n_user_agent.core.proxy.chrome_for_testing_version_proxy.json.loads",
+            wraps=json.loads,
+        ) as loadsMock:
+            for _ in range(3):
+                versionList = proxy.fetchLatestChromeVersionList()
+                channelVersionMap = proxy.fetchLatestChannelVersionMap()
+                self.assertEqual(["150.0.7871.46"], versionList)
+                self.assertEqual({"Stable": "150.0.7871.46"}, channelVersionMap)
+                # A caller may change what it gets.
+                versionList.clear()
+                channelVersionMap.clear()
+        # Both feeds come from one address here, and each is parsed for its own part.
+        self.assertEqual(2, loadsMock.call_count)
+        self.assertEqual(1, len(feedServer.requestHeaderList))
+
+    def testResponseWithoutLifetimeIsParsedOnEveryLookup(self) -> None:
+        feedServer = FeedServer(
+            self, (buildChannelBody("150.0.0.1"), {}), (buildChannelBody("151.0.0.1"), {})
+        )
+        proxy = self.buildProxy(feedServer)
+        self.assertEqual({"Stable": "150.0.0.1"}, proxy.fetchLatestChannelVersionMap())
+        self.assertEqual({"Stable": "151.0.0.1"}, proxy.fetchLatestChannelVersionMap())
+
+    def testReplacedFeedReaderIsAskedOnEveryLookup(self) -> None:
+        feedServer = FeedServer(self, (buildChannelBody(), {"Cache-Control": "max-age=600"}))
+
+        class CountingProxy(ChromeForTestingVersionProxy):
+            callCountInt = 0
+
+            def fetchJsonPayload(self, urlStr):
+                self.callCountInt += 1
+                return super().fetchJsonPayload(urlStr)
+
+        countingProxy = CountingProxy(
+            lastKnownGoodVersionUrlStr=feedServer.urlStr, timeoutSecondInt=5
+        )
+        for _ in range(3):
+            self.assertEqual(
+                {"Stable": "150.0.7871.46"}, countingProxy.fetchLatestChannelVersionMap()
+            )
+        self.assertEqual(3, countingProxy.callCountInt)
+        self.assertEqual(1, len(feedServer.requestHeaderList))
+
+        # The same holds for a reader replaced on one proxy, as a test does.
+        proxy = self.buildProxy(feedServer)
+        proxy.fetchLatestChannelVersionMap()
+        replacedPayloadDict = {"channels": {"Stable": {"version": "151.0.0.1"}}}
+        with patch.object(
+            proxy, "fetchJsonPayload", return_value=replacedPayloadDict
+        ) as readMock:
+            for _ in range(2):
+                self.assertEqual({"Stable": "151.0.0.1"}, proxy.fetchLatestChannelVersionMap())
+        self.assertEqual(2, readMock.call_count)
+        # Its value is not kept for the proxy's own reader.
+        self.assertEqual({"Stable": "150.0.7871.46"}, proxy.fetchLatestChannelVersionMap())
+
+        # And for a reader replaced on the class, which serves every proxy.
+        def readReplacedPayload(proxyObject, urlStr):
+            return replacedPayloadDict
+
+        with patch.object(ChromeForTestingVersionProxy, "fetchJsonPayload", readReplacedPayload):
+            for replacedProxy in (proxy, self.buildProxy(feedServer)):
+                self.assertEqual(
+                    {"Stable": "151.0.0.1"}, replacedProxy.fetchLatestChannelVersionMap()
+                )
+        self.assertEqual({"Stable": "150.0.7871.46"}, proxy.fetchLatestChannelVersionMap())
+        self.assertEqual(2, len(feedServer.requestHeaderList))
 
 
 if __name__ == "__main__":

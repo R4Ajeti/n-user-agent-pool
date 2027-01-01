@@ -25,6 +25,21 @@ class UserAgentHistoryRepoTest(unittest.TestCase):
         for indexInt in range(5):
             repo.appendHistoryRecord({"userAgent": indexInt})
         self.assertEqual([2, 3, 4], [record["userAgent"] for record in repo.getHistoryRecordList()])
+        for count, expectedList in ((2, [3, 4]), (3, [2, 3, 4]), (99, [2, 3, 4]), (0, []), (-1, [])):
+            with self.subTest(count=count):
+                self.assertEqual(
+                    expectedList,
+                    [record["userAgent"] for record in repo.getHistoryRecordList(count)],
+                )
+
+    def testReturnedRecordsAreCopies(self) -> None:
+        repo = UserAgentHistoryRepo()
+        recordDict = {"userAgent": "first"}
+        repo.appendHistoryRecord(recordDict)
+        recordDict["userAgent"] = "changed"
+        repo.getHistoryRecordList()[0]["userAgent"] = "changed"
+        repo.getHistoryRecordList(1)[0]["userAgent"] = "changed"
+        self.assertEqual([{"userAgent": "first"}], repo.getHistoryRecordList())
 
 
 if __name__ == "__main__":

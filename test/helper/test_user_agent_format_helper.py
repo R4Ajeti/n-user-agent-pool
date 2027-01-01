@@ -47,6 +47,7 @@ class UserAgentFormatHelperTest(unittest.TestCase):
             f"{validUserAgentStr} Edg/150.0.0.0",
             validUserAgentStr.replace("X11; Linux x86_64", ""),
             validUserAgentStr.replace("150.0.7871.46", "latest"),
+            validUserAgentStr.replace("150.0.7871.46", "150.0.7871." + "9" * 11),
             None,
         ):
             with self.subTest(invalidValue=invalidValue):

@@ -14,6 +14,7 @@ from unittest.mock import patch
 from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     CORE_LOGGER_NAME_STR,
     KEY_VAL_LAST_RANDOM_USER_AGENT_KEY_STR,
+    KEY_VAL_PUBLIC_BASE_URL_STR,
     KEY_VAL_USER_AGENT_LIST_KEY_STR,
     MAX_CHROME_VERSION_COUNT_INT,
     SUPPORTED_DESKTOP_PLATFORM_FRAGMENT_LIST,
@@ -28,9 +29,11 @@ from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     USER_AGENT_HISTORY_FIREBASE_REALTIME_DATABASE_BACKEND_STR,
     USER_AGENT_LIST_JSON_KEY_STR,
 )
+from n_user_agent.core.helper.dotted_version_format_helper import sortDottedVersionList
 from n_user_agent.core.helper.user_agent_format_helper import (
     extractChromeVersionFromUserAgent,
     getDesktopPlatformFamily,
+    isValidChromeUserAgent,
     parseChromeUserAgent,
 )
 from n_user_agent.core.proxy.firebase_realtime_database_history_proxy import (
@@ -582,6 +585,20 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
         service = self.buildService(keyValStore=self.buildRealKeyValStore())
         self.assertIn("Chrome/150.0.7871.46", service.random(channelStr="Stable"))
 
+    @patch("n_user_agent.core.proxy.key_val_store_proxy.openHappyEyeballsUrl")
+    def testRandomSurvivesAMalformedKeyValChunkMarker(self, openUrlMock) -> None:
+        # "²" is a digit to str.isdigit(), but int() rejects it.
+        responseMock = openUrlMock.return_value.__enter__.return_value
+        responseMock.read.return_value = json.dumps(
+            {"status": "SUCCESS", "val": "chunked:²"}
+        ).encode()
+        keyValStore = KeyValStoreProxy(
+            baseUrlStr=KEY_VAL_PUBLIC_BASE_URL_STR, authTokenStr="", namespaceStr="unit-test"
+        )
+        service = self.buildService(keyValStore=keyValStore)
+        self.assertIn("Chrome/150.0.7871.46", service.random(channelStr="Stable"))
+        self.assertIn("Chrome/", service.random())
+
     def testUnchangedValueIsSavedToKeyValOnce(self) -> None:
         keyValStore = FakeKeyValStoreProxy()
         service = self.buildService(keyValStore=keyValStore)
@@ -604,6 +621,58 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
             service.random()
             service.latest(2)
         self.assertEqual(1, setJsonMock.call_count)
+
+    def testUnchangedFeedIsSortedBuiltAndCheckedOnce(self) -> None:
+        service = self.buildService(versionList=WIDE_VERSION_LIST)
+        serviceModuleStr = "n_user_agent.core.service.chrome_user_agent_pool_service"
+        with patch(
+            f"{serviceModuleStr}.sortDottedVersionList", wraps=sortDottedVersionList
+        ) as sortMock, patch(
+            f"{serviceModuleStr}.isValidChromeUserAgent", wraps=isValidChromeUserAgent
+        ) as checkMock, patch.object(
+            service, "generateUserAgents", wraps=service.generateUserAgents
+        ) as generateMock:
+            firstUserAgentList = service.latest(3)
+            sortCountInt, checkCountInt = sortMock.call_count, checkMock.call_count
+            for _ in range(3):
+                self.assertEqual(firstUserAgentList, service.latest(3))
+                self.assertEqual(WIDE_VERSION_LIST[0], service.latestVersion())
+            self.assertEqual(sortCountInt, sortMock.call_count)
+            self.assertEqual(checkCountInt, checkMock.call_count)
+            self.assertEqual(1, generateMock.call_count)
+
+            # A changed feed is read in full again.
+            newerVersionStr = "156.0.7900.0"
+            service.chromeForTestingVersionProxy.versionList = [
+                *WIDE_VERSION_LIST,
+                newerVersionStr,
+            ]
+            self.assertIn(f"Chrome/{newerVersionStr}", service.latest())
+            self.assertEqual(newerVersionStr, service.latestVersion())
+            self.assertEqual(2, generateMock.call_count)
+
+    def testCallerMayChangeWhatALookupReturns(self) -> None:
+        service = self.buildService(versionList=WIDE_VERSION_LIST)
+        expectedVersionList = service.fetchLatestChromeVersions(None)
+        expectedUserAgentList = service.latest(999)
+        for _ in range(2):
+            userAgentList, versionList = service.getFreshOrCachedPool()
+            self.assertEqual(expectedUserAgentList, userAgentList)
+            self.assertEqual(expectedVersionList, versionList)
+            userAgentList.clear()
+            versionList.clear()
+            service.fetchLatestChromeVersions().clear()
+            service.latest(999).clear()
+
+    def testProxyThatChangesItsOwnListIsNoticed(self) -> None:
+        service = self.buildService()
+        sharedVersionList = ["150.0.7871.46"]
+        proxy = service.chromeForTestingVersionProxy
+        with patch.object(proxy, "fetchLatestChromeVersionList", return_value=sharedVersionList):
+            self.assertEqual("150.0.7871.46", service.latestVersion())
+            sharedVersionList.append("151.0.7922.10")
+            self.assertEqual("151.0.7922.10", service.latestVersion())
+            self.assertIn("Chrome/151.0.7922.10", service.latest())
 
     def testMissingLastRandomUserAgentIsReadOnce(self) -> None:
         keyValStore = FakeKeyValStoreProxy()
@@ -642,6 +711,11 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
         service = self.buildService(versionList=["invalid", "", None])
         with self.assertRaises(ChromeUserAgentPoolUnavailableError):
             service.latest()
+
+    def testFeedVersionOfAbsurdLengthIsIgnored(self) -> None:
+        service = self.buildService(versionList=["150.0.7871.46", "151.0.1." + "9" * 5000])
+        self.assertIn("Chrome/150.0.7871.46", service.latest())
+        self.assertEqual("150.0.7871.46", service.latestVersion())
 
     def testGeneratedUserAgentsContainValidChromeVersions(self) -> None:
         service = self.buildService()
@@ -728,6 +802,32 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
         self.assertIn("Random user-agent requested", logTextStr)
         self.assertIn("Chrome user-agent pool generated", logTextStr)
         self.assertIn("Last random Chrome user-agent Keyval save attempted", logTextStr)
+
+    def testEachBatchValueIsLoggedWhenDebugLoggingIsOn(self) -> None:
+        service = self.buildService()
+
+        with self.assertLogs(CORE_LOGGER_NAME_STR, level="DEBUG") as logContext:
+            service.random(resultCount=3)
+
+        self.assertEqual(
+            3, sum("Random user-agent selected" in lineStr for lineStr in logContext.output)
+        )
+
+    def testBatchValuesAreNotLoggedWhenDebugLoggingIsOff(self) -> None:
+        service = self.buildService()
+
+        with patch(
+            "n_user_agent.core.service.chrome_user_agent_pool_service.logger"
+        ) as loggerMock:
+            loggerMock.isEnabledFor.return_value = False
+            self.assertEqual(3, len(service.random(resultCount=3)))
+
+        # Asked once for the whole batch, not once for each value.
+        loggerMock.isEnabledFor.assert_called_once_with(logging.DEBUG)
+        self.assertNotIn(
+            "Random user-agent selected",
+            " ".join(str(callObject.args[0]) for callObject in loggerMock.debug.call_args_list),
+        )
 
     def testInfoLogsShowTimingAndKeyValUrl(self) -> None:
         service = self.buildService()

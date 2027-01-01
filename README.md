@@ -159,8 +159,10 @@ Chrome for Testing calls are implemented only in
 that proxy instead of calling external URLs directly.
 
 Keep one service instance for repeated calls. It reuses a downloaded feed for as
-long as the server's `Cache-Control` and `Age` headers allow, at most 10 minutes.
-A new instance always downloads.
+long as the server's `Cache-Control` and `Age` headers allow, at most 10 minutes,
+and parses it once. While the versions stay the same it also keeps the sorted
+versions and the pool built from them, so a repeated `random()` or `latest()`
+takes a fraction of a millisecond. A new instance always downloads.
 
 Requests race the host's IPv6 and IPv4 addresses (RFC 8305 "Happy Eyeballs"):
 the next address starts after 0.1 seconds, or at once when the earlier ones
@@ -186,9 +188,10 @@ for Testing first.
 | `USER_AGENT_POOL_CACHE_FILE` | Path of the cache file | `~/Library/Caches/n-user-agent/chrome_user_agent_pool_cache.json` on macOS, `$XDG_CACHE_HOME` or `~/.cache` on Linux, `%LOCALAPPDATA%` on Windows |
 
 An unreadable or malformed file is ignored, and a file that cannot be written
-leaves the values in memory. The last `random()` result is not written to the
-file. Pass `chromeUserAgentPoolRepo=ChromeUserAgentPoolRepo()` to keep a service
-in memory regardless of the environment.
+leaves the values in memory. A service reads the file again only after its
+modification time, size, or file ID changed. The last `random()` result is not
+written to the file. Pass `chromeUserAgentPoolRepo=ChromeUserAgentPoolRepo()` to
+keep a service in memory regardless of the environment.
 
 ## Keyval Persistence
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 import time
@@ -129,6 +130,11 @@ class ChromeUserAgentPoolService:
         self.userAgentHistoryRepo = userAgentHistoryRepo or UserAgentHistoryRepo()
         self.randomGenerator = randomGenerator or secrets.SystemRandom()
         self._savedKeyValJsonDict: dict[str, Any] = {}
+        # The last input and result of each step that an unchanged feed repeats: the
+        # sorted versions, the pool of the newest builds, and the checked pool.
+        self._sortedVersionTuple: tuple[list[str] | None, list[str]] = (None, [])
+        self._newestPoolTuple: tuple[list[str] | None, list[str]] = (None, [])
+        self._checkedPoolTuple: tuple[list[str] | None, list[str]] = (None, [])
         logger.debug(
             "Chrome user-agent pool service initialized randomGenerator=%s historyBackend=%s cacheFile=%s",
             type(self.randomGenerator).__name__,
@@ -253,13 +259,16 @@ class ChromeUserAgentPoolService:
             )
         # The next call must differ from the value the caller uses last.
         self.saveLastRandomUserAgent(selectedUserAgentList[-1])
+        # Asked once: a batch can hold thousands of values.
+        debugBool = logger.isEnabledFor(logging.DEBUG)
         for selectedUserAgentStr in selectedUserAgentList:
             self.appendUserAgentHistory(selectedUserAgentStr, "random")
-            logger.debug(
-                "Random user-agent selected chromeVersion=%s platformFamily=%s",
-                extractChromeVersionFromUserAgent(selectedUserAgentStr),
-                getDesktopPlatformFamily(selectedUserAgentStr),
-            )
+            if debugBool:
+                logger.debug(
+                    "Random user-agent selected chromeVersion=%s platformFamily=%s",
+                    extractChromeVersionFromUserAgent(selectedUserAgentStr),
+                    getDesktopPlatformFamily(selectedUserAgentStr),
+                )
 
         return selectedUserAgentList[0] if resultCount is None else selectedUserAgentList
 
@@ -414,8 +423,12 @@ class ChromeUserAgentPoolService:
     ) -> list[str]:
         """Return the newest Chrome versions, or every version in the feed for ``None``."""
         logger.debug("Fetching latest Chrome versions from Chrome for Testing proxy")
-        versionList = self.chromeForTestingVersionProxy.fetchLatestChromeVersionList()
-        cleanVersionList = sortDottedVersionList(versionList)
+        # A copy, so a proxy that changes its own list later cannot look unchanged.
+        versionList = list(self.chromeForTestingVersionProxy.fetchLatestChromeVersionList())
+        previousVersionList, cleanVersionList = self._sortedVersionTuple
+        if versionList != previousVersionList:
+            cleanVersionList = sortDottedVersionList(versionList)
+            self._sortedVersionTuple = (versionList, cleanVersionList)
         if not cleanVersionList:
             logger.debug(
                 "Latest Chrome version payload invalid rawVersionCount=%s validVersionCount=0",
@@ -516,11 +529,15 @@ class ChromeUserAgentPoolService:
         logger.debug("Resolving fresh or cached Chrome user-agent pool")
         try:
             chromeVersionList = self.fetchLatestChromeVersions(None)
-            userAgentList = self.generateUserAgents(
-                chromeVersionList[:MAX_CHROME_VERSION_COUNT_INT]
-            )
-            if not userAgentList:
+            newestVersionList = chromeVersionList[:MAX_CHROME_VERSION_COUNT_INT]
+            previousVersionList, newestUserAgentList = self._newestPoolTuple
+            if newestVersionList != previousVersionList:
+                newestUserAgentList = self.generateUserAgents(newestVersionList)
+                self._newestPoolTuple = (newestVersionList, newestUserAgentList)
+            if not newestUserAgentList:
                 raise ChromeVersionPayloadError("No valid Chrome user agents were generated.")
+            # A copy, so a caller that changes its list leaves the kept one alone.
+            userAgentList = list(newestUserAgentList)
             self.saveUserAgents(userAgentList)
             logger.debug(
                 "Chrome user-agent pool resolved from remote generatedUserAgentCount=%s",
@@ -689,11 +706,14 @@ class ChromeUserAgentPoolService:
         return cleanRepoUserAgentList
 
     def saveUserAgents(self, userAgentList: list[str]) -> None:
-        cleanUserAgentList = [
-            userAgentStr
-            for userAgentStr in userAgentList
-            if isValidChromeUserAgent(userAgentStr)
-        ]
+        previousUserAgentList, cleanUserAgentList = self._checkedPoolTuple
+        if userAgentList != previousUserAgentList:
+            cleanUserAgentList = [
+                userAgentStr
+                for userAgentStr in userAgentList
+                if isValidChromeUserAgent(userAgentStr)
+            ]
+            self._checkedPoolTuple = (list(userAgentList), cleanUserAgentList)
         self.chromeUserAgentPoolRepo.saveUserAgentList(cleanUserAgentList)
         logger.debug(
             "Chrome user-agent pool saved to repo key=%s userAgentCount=%s",
@@ -1205,14 +1225,21 @@ class ChromeUserAgentPoolService:
         the platform family, then the platform, used least so far. The first value is
         not the previous one when there is another.
         """
-        remainingMap: dict[str, dict[str, str]] = defaultdict(dict)
+        # Chrome version -> platform family -> platform -> user agent.
+        remainingMap: dict[str, dict[str, dict[str, str]]] = {}
         for userAgentStr in userAgentList:
             partTuple = parseChromeUserAgent(userAgentStr)
             if partTuple is not None:
                 platformFragmentStr, chromeVersionStr = partTuple
-                remainingMap[chromeVersionStr][platformFragmentStr] = userAgentStr
+                familyMap = remainingMap.setdefault(chromeVersionStr, {})
+                familyStr = getDesktopPlatformFamily(platformFragmentStr)
+                familyMap.setdefault(familyStr, {})[platformFragmentStr] = userAgentStr
 
-        poolSizeInt = sum(map(len, remainingMap.values()))
+        poolSizeInt = sum(
+            len(platformMap)
+            for familyMap in remainingMap.values()
+            for platformMap in familyMap.values()
+        )
         logger.debug(
             "Random user-agent batch pool prepared originalPoolSize=%s candidatePoolSize=%s chromeVersionCount=%s",
             len(userAgentList),
@@ -1229,23 +1256,16 @@ class ChromeUserAgentPoolService:
                 self.iterateRandomVersion(remainingMap),
                 wantedCountInt - len(selectedUserAgentList),
             ):
-                platformMap = remainingMap[chromeVersionStr]
-                familyStr = chooseLeastUsed(
-                    dict.fromkeys(map(getDesktopPlatformFamily, platformMap)),
-                    useCounter,
-                    self.randomGenerator,
-                )
+                familyMap = remainingMap[chromeVersionStr]
+                familyStr = chooseLeastUsed(familyMap, useCounter, self.randomGenerator)
+                platformMap = familyMap[familyStr]
                 platformFragmentStr = chooseLeastUsed(
-                    [
-                        fragmentStr
-                        for fragmentStr in platformMap
-                        if getDesktopPlatformFamily(fragmentStr) == familyStr
-                    ],
-                    useCounter,
-                    self.randomGenerator,
+                    platformMap, useCounter, self.randomGenerator
                 )
                 selectedUserAgentList.append(platformMap.pop(platformFragmentStr))
                 if not platformMap:
+                    del familyMap[familyStr]
+                if not familyMap:
                     del remainingMap[chromeVersionStr]
 
         if len(selectedUserAgentList) > 1 and selectedUserAgentList[0] == previousUserAgentStr:

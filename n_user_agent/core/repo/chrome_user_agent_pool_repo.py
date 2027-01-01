@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import threading
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,15 @@ logger = getLogger(
 )
 
 
+FileStampTuple = tuple[int, int, int]
+
+
+def _getFileStamp(pathObject: str | os.PathLike[str]) -> FileStampTuple:
+    """What tells one state of a file from another without reading it."""
+    statResult = os.stat(pathObject)
+    return statResult.st_mtime_ns, statResult.st_size, statResult.st_ino
+
+
 class ChromeUserAgentPoolRepo:
     """Pool state in memory; with ``cacheFilePath``, the user-agent list and the
     channel version map are also kept in that JSON file, so a new process starts
@@ -32,7 +42,9 @@ class ChromeUserAgentPoolRepo:
         self._userAgentList: list[str] = []
         self._lastRandomUserAgentStr: str | None = None
         self._channelVersionMap: dict[str, str] = {}
-        self._callTimingList: list[dict[str, object]] = []
+        self._callTimingDeque: deque[dict[str, object]] = deque(maxlen=MAX_RECORD_COUNT_INT)
+        # The stamp and the content of the cache file when it was last read or written.
+        self._cacheFileStateTuple: tuple[FileStampTuple | None, dict[str, Any]] = (None, {})
         self._loadCacheFile()
 
     @property
@@ -60,17 +72,16 @@ class ChromeUserAgentPoolRepo:
         return dict(self._channelVersionMap)
 
     def saveCallTiming(self, callTimingDict: dict[str, object]) -> None:
-        self._callTimingList.append(dict(callTimingDict))
-        del self._callTimingList[:-MAX_RECORD_COUNT_INT]
+        self._callTimingDeque.append(dict(callTimingDict))
 
     def getLastCallTiming(self) -> dict[str, object] | None:
-        if not self._callTimingList:
+        if not self._callTimingDeque:
             return None
 
-        return dict(self._callTimingList[-1])
+        return dict(self._callTimingDeque[-1])
 
     def getCallTimingList(self) -> list[dict[str, object]]:
-        return [dict(callTimingDict) for callTimingDict in self._callTimingList]
+        return [dict(callTimingDict) for callTimingDict in self._callTimingDeque]
 
     def _loadCacheFile(self) -> None:
         cacheDict = self._readCacheFile()
@@ -95,22 +106,33 @@ class ChromeUserAgentPoolRepo:
             )
 
     def _readCacheFile(self) -> dict[str, Any]:
+        """Return the cache file's content; the file is read again only after it changed."""
         if self._cacheFilePath is None:
             return {}
 
+        fileStampTuple: FileStampTuple | None = None
+        cacheDict: dict[str, Any] = {}
         try:
+            # Taken before the read, so a file replaced meanwhile looks changed next time.
+            fileStampTuple = _getFileStamp(self._cacheFilePath)
+            previousFileStampTuple, previousCacheDict = self._cacheFileStateTuple
+            if fileStampTuple == previousFileStampTuple:
+                return previousCacheDict
+
             cacheObject = json.loads(self._cacheFilePath.read_text(encoding="utf-8"))
+            if isinstance(cacheObject, dict):
+                cacheDict = cacheObject
         except FileNotFoundError:
-            return {}
+            fileStampTuple = None
         except (OSError, ValueError) as exc:
             logger.debug(
                 "Chrome user-agent pool cache file unreadable path=%s errorType=%s",
                 self._cacheFilePath,
                 type(exc).__name__,
             )
-            return {}
 
-        return cacheObject if isinstance(cacheObject, dict) else {}
+        self._cacheFileStateTuple = (fileStampTuple, cacheDict)
+        return cacheDict
 
     def _writeCacheFileValue(self, keyStr: str, valueObject: object) -> None:
         if self._cacheFilePath is None:
@@ -121,13 +143,16 @@ class ChromeUserAgentPoolRepo:
         if cacheDict.get(keyStr) == valueObject:
             return
 
-        cacheDict[keyStr] = valueObject
+        # A new dict: the content kept above still describes the file if the save fails.
+        cacheDict = {**cacheDict, keyStr: valueObject}
         temporaryPath = self._cacheFilePath.with_name(
             f".{self._cacheFilePath.name}.{os.getpid()}.{threading.get_ident()}.tmp"
         )
         try:
             self._cacheFilePath.parent.mkdir(parents=True, exist_ok=True)
             temporaryPath.write_text(json.dumps(cacheDict, indent=2, sort_keys=True), encoding="utf-8")
+            # The file keeps this stamp when it is renamed.
+            fileStampTuple = _getFileStamp(temporaryPath)
             os.replace(temporaryPath, self._cacheFilePath)
         except OSError as exc:
             logger.debug(
@@ -137,3 +162,6 @@ class ChromeUserAgentPoolRepo:
             )
             with contextlib.suppress(OSError):
                 temporaryPath.unlink(missing_ok=True)
+            return
+
+        self._cacheFileStateTuple = (fileStampTuple, cacheDict)
