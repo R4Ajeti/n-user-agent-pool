@@ -1,8 +1,13 @@
 import base64
 import json
 import unittest
+from http.client import IncompleteRead
+from unittest.mock import patch
 
-from n_user_agent.core.proxy.firebase_firestore_history_proxy import FirebaseFirestoreHistoryProxy
+from n_user_agent.core.proxy.firebase_firestore_history_proxy import (
+    FirebaseFirestoreHistoryProxy,
+    FirebaseFirestoreHistoryProxyError,
+)
 
 
 class FirebaseFirestoreHistoryProxyTest(unittest.TestCase):
@@ -61,6 +66,17 @@ class FirebaseFirestoreHistoryProxyTest(unittest.TestCase):
             "https://firestore.googleapis.com/v1/projects/example-project/databases/(default)/documents/userAgentHistory",
             proxy.buildHistoryDocumentUrl(),
         )
+
+    @patch("n_user_agent.core.proxy.firebase_firestore_history_proxy.openHappyEyeballsUrl")
+    def testInterruptedResponseRaisesProxyError(self, openUrlMock) -> None:
+        responseMock = openUrlMock.return_value.__enter__.return_value
+        responseMock.read.side_effect = IncompleteRead(b"ab", 9)
+        proxy = FirebaseFirestoreHistoryProxy(
+            credentialBase64Str=self.buildCredentialBase64(),
+            projectIdStr="example-project",
+        )
+        with self.assertRaises(FirebaseFirestoreHistoryProxyError):
+            proxy.appendHistoryRecord(self.buildHistoryRecord())
 
 
 if __name__ == "__main__":

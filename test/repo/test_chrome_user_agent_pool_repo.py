@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from n_user_agent.core.repo.chrome_user_agent_pool_repo import ChromeUserAgentPoolRepo
 
@@ -35,6 +36,12 @@ class ChromeUserAgentPoolRepoTest(unittest.TestCase):
         self.assertEqual("latest", repo.getLastCallTiming()["operation"])
         self.assertEqual("latest", repo.getCallTimingList()[0]["operation"])
 
+    @patch("n_user_agent.core.repo.chrome_user_agent_pool_repo.MAX_RECORD_COUNT_INT", 3)
+    def testRepoKeepsOnlyTheNewestCallTimings(self) -> None:
+        repo = ChromeUserAgentPoolRepo()
+        for indexInt in range(5):
+            repo.saveCallTiming({"operation": indexInt})
+        self.assertEqual([2, 3, 4], [timing["operation"] for timing in repo.getCallTimingList()])
 
     def testRepoWithoutCacheFileWritesNothing(self) -> None:
         repo = ChromeUserAgentPoolRepo()
@@ -67,6 +74,19 @@ class ChromeUserAgentPoolRepoCacheFileTest(unittest.TestCase):
 
         cacheDict = json.loads(self.cacheFilePath.read_text(encoding="utf-8"))
         self.assertEqual({"Beta": "151.0.1.2"}, cacheDict["channelVersionMap"])
+        self.assertEqual(["ua-1"], cacheDict["userAgentList"])
+
+    def testUnchangedValueDoesNotRewriteTheFile(self) -> None:
+        repo = ChromeUserAgentPoolRepo(cacheFilePath=self.cacheFilePath)
+        repo.saveUserAgentList(["ua-1"])
+        with patch("n_user_agent.core.repo.chrome_user_agent_pool_repo.os.replace") as replaceMock:
+            repo.saveUserAgentList(["ua-1"])
+        replaceMock.assert_not_called()
+
+        # A file deleted in the meantime is written again, even for the same value.
+        self.cacheFilePath.unlink()
+        repo.saveUserAgentList(["ua-1"])
+        cacheDict = json.loads(self.cacheFilePath.read_text(encoding="utf-8"))
         self.assertEqual(["ua-1"], cacheDict["userAgentList"])
 
     def testUnreadableOrWrongShapedFileIsIgnored(self) -> None:

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+from http.client import HTTPException
 from typing import Any
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from n_log_forge import getLogger
 
@@ -32,6 +33,7 @@ from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     LOGGER_LEVEL_ENV_STR,
     PACKAGE_USER_AGENT_STR,
 )
+from n_user_agent.core.helper.happy_eyeballs_connection_helper import openHappyEyeballsUrl
 from n_user_agent.core.helper.key_val_key_hash_helper import hashKeyValKey
 from n_user_agent.core.helper.logger_config_helper import configureLoggingFromEnv
 
@@ -103,14 +105,14 @@ class KeyValStoreProxy:
             self.hashKey(keyStr),
             self.buildSafeGetUrlForLog(keyStr),
         )
-        requestObject = Request(
-            self.buildGetUrl(keyStr),
-            method=KEY_VAL_HTTP_GET_METHOD_STR,
-            headers=self.buildHeaderDict(),
-        )
-
+        # ValueError also covers a malformed base URL and undecodable text.
         try:
-            with urlopen(requestObject, timeout=self.timeoutSecondInt) as responseObject:
+            requestObject = Request(
+                self.buildGetUrl(keyStr),
+                method=KEY_VAL_HTTP_GET_METHOD_STR,
+                headers=self.buildHeaderDict(),
+            )
+            with openHappyEyeballsUrl(requestObject, timeout=self.timeoutSecondInt) as responseObject:
                 valueStr = responseObject.read().decode("utf-8")
         except HTTPError as exc:
             if exc.code == 404:
@@ -118,7 +120,7 @@ class KeyValStoreProxy:
                 return None
             logger.debug("Keyval read failed key=%s statusCode=%s", keyStr, exc.code)
             raise KeyValStoreProxyError("Unable to read Keyval value.") from exc
-        except (URLError, TimeoutError, OSError, UnicodeDecodeError) as exc:
+        except (OSError, HTTPException, ValueError) as exc:
             logger.debug(
                 "Keyval read failed key=%s errorType=%s",
                 keyStr,
@@ -183,26 +185,26 @@ class KeyValStoreProxy:
             len(valueStr.encode("utf-8")),
         )
 
-        if self.isPublicKeyValUrlMode():
-            requestObject = Request(
-                self.buildPublicSetApiUrl(),
-                data=json.dumps(
-                    {"key": self.hashKey(keyStr), "val": valueStr},
-                    separators=(",", ":"),
-                ).encode("utf-8"),
-                method=KEY_VAL_HTTP_POST_METHOD_STR,
-                headers=self.buildHeaderDict(KEY_VAL_JSON_CONTENT_TYPE_STR),
-            )
-        else:
-            requestObject = Request(
-                self.buildSetUrl(keyStr, valueStr),
-                data=valueStr.encode("utf-8"),
-                method=KEY_VAL_HTTP_PUT_METHOD_STR,
-                headers=self.buildHeaderDict(KEY_VAL_TEXT_CONTENT_TYPE_STR),
-            )
-
         try:
-            with urlopen(requestObject, timeout=self.timeoutSecondInt) as responseObject:
+            if self.isPublicKeyValUrlMode():
+                requestObject = Request(
+                    self.buildPublicSetApiUrl(),
+                    data=json.dumps(
+                        {"key": self.hashKey(keyStr), "val": valueStr},
+                        separators=(",", ":"),
+                    ).encode("utf-8"),
+                    method=KEY_VAL_HTTP_POST_METHOD_STR,
+                    headers=self.buildHeaderDict(KEY_VAL_JSON_CONTENT_TYPE_STR),
+                )
+            else:
+                requestObject = Request(
+                    self.buildSetUrl(keyStr, valueStr),
+                    data=valueStr.encode("utf-8"),
+                    method=KEY_VAL_HTTP_PUT_METHOD_STR,
+                    headers=self.buildHeaderDict(KEY_VAL_TEXT_CONTENT_TYPE_STR),
+                )
+
+            with openHappyEyeballsUrl(requestObject, timeout=self.timeoutSecondInt) as responseObject:
                 if self.isPublicKeyValUrlMode():
                     valueObject = json.loads(responseObject.read().decode("utf-8"))
                     if valueObject.get("status") != "SUCCESS":
@@ -213,7 +215,7 @@ class KeyValStoreProxy:
                             self.buildSafeGetUrlForLog(keyStr),
                         )
                         return False
-        except (HTTPError, URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        except (OSError, HTTPException, ValueError) as exc:
             logger.debug(
                 "Keyval write failed key=%s errorType=%s",
                 keyStr,
@@ -272,14 +274,12 @@ class KeyValStoreProxy:
             valueStr[indexInt:indexInt + KEY_VAL_PUBLIC_VALUE_CHUNK_SIZE_INT]
             for indexInt in range(0, len(valueStr), KEY_VAL_PUBLIC_VALUE_CHUNK_SIZE_INT)
         ]
-        chunkSavedBool = True
-        for chunkIndexInt, chunkValueStr in enumerate(chunkList):
-            chunkSavedBool = (
-                self.setValue(self.buildChunkKey(keyStr, chunkIndexInt), chunkValueStr)
-                and chunkSavedBool
-            )
-
-        markerSavedBool = self.setValue(
+        # all() stops at the first chunk that is not saved. The marker comes last, so it
+        # never announces chunks that are missing.
+        savedBool = all(
+            self.setValue(self.buildChunkKey(keyStr, chunkIndexInt), chunkValueStr)
+            for chunkIndexInt, chunkValueStr in enumerate(chunkList)
+        ) and self.setValue(
             keyStr,
             f"{KEY_VAL_PUBLIC_CHUNK_MARKER_PREFIX_STR}{len(chunkList)}",
         )
@@ -289,9 +289,9 @@ class KeyValStoreProxy:
             self.buildSafeGetUrlForLog(keyStr),
             self.buildSafeChunkGetUrlListForLog(keyStr, len(chunkList)),
             len(chunkList),
-            chunkSavedBool and markerSavedBool,
+            savedBool,
         )
-        return chunkSavedBool and markerSavedBool
+        return savedBool
 
     def getJson(self, keyStr: str) -> Any:
         valueStr = self.getLargeValue(keyStr)

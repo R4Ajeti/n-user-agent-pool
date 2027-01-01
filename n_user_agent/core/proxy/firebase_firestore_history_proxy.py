@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
+from http.client import HTTPException
 from typing import Any
-from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from n_log_forge import getLogger
 
@@ -26,6 +26,7 @@ from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     USER_AGENT_HISTORY_CREATED_AT_UNIX_SECOND_JSON_KEY_STR,
 )
 from n_user_agent.core.helper.base64_json_decode_helper import decodeBase64JsonObject
+from n_user_agent.core.helper.happy_eyeballs_connection_helper import openHappyEyeballsUrl
 from n_user_agent.core.helper.logger_config_helper import configureLoggingFromEnv
 
 
@@ -87,9 +88,9 @@ class FirebaseFirestoreHistoryProxy:
         )
 
         try:
-            with urlopen(requestObject, timeout=self.timeoutSecondInt) as responseObject:
+            with openHappyEyeballsUrl(requestObject, timeout=self.timeoutSecondInt) as responseObject:
                 responseObject.read()
-        except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        except (OSError, HTTPException) as exc:
             logger.debug(
                 "Firebase Firestore history append failed errorType=%s",
                 type(exc).__name__,

@@ -1,6 +1,6 @@
 CORE_LOGGER_NAME_STR = "n-user-agent"
-PACKAGE_VERSION_STR = "1.0.10"
-PACKAGE_USER_AGENT_STR = "n-user-agent-pool/1.0.10"
+PACKAGE_VERSION_STR = "1.0.11"
+PACKAGE_USER_AGENT_STR = "n-user-agent-pool/1.0.11"
 LOGGER_LEVEL_ENV_STR = "LOGGER"
 DEBUGGING_ENV_STR = "DEBUGGING"
 
@@ -14,8 +14,14 @@ CHROME_FOR_TESTING_LAST_KNOWN_GOOD_VERSION_URL_STR = (
 )
 
 DEFAULT_TIMEOUT_SECOND_INT = 10
-# RFC 8305 Connection Attempt Delay: start the next address after this long.
-HAPPY_EYEBALLS_ATTEMPT_DELAY_SECOND_FLOAT = 0.25
+# RFC 8305 Connection Attempt Delay: start the next address after this long. The RFC
+# recommends 0.25 and no less than 0.1. Where IPv6 is dead, the first connection to
+# each host waits this long, so the minimum is used.
+HAPPY_EYEBALLS_ATTEMPT_DELAY_SECOND_FLOAT = 0.1
+# A feed response is never reused for longer, whatever lifetime the server gives it.
+CHROME_FOR_TESTING_MAX_REUSE_SECOND_INT = 600
+# Timing and history records one service keeps; the oldest are dropped first.
+MAX_RECORD_COUNT_INT = 10_000
 DEFAULT_USER_AGENT_COUNT_INT = 1
 MAX_CHROME_VERSION_COUNT_INT = 24
 VERBOSE_RANKED_USER_AGENT_COUNT_INT = 5

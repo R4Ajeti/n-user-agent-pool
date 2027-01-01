@@ -12,6 +12,7 @@ from n_log_forge import getLogger
 from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     CHANNEL_VERSION_MAP_JSON_KEY_STR,
     CORE_LOGGER_NAME_STR,
+    MAX_RECORD_COUNT_INT,
     USER_AGENT_LIST_JSON_KEY_STR,
 )
 
@@ -60,6 +61,7 @@ class ChromeUserAgentPoolRepo:
 
     def saveCallTiming(self, callTimingDict: dict[str, object]) -> None:
         self._callTimingList.append(dict(callTimingDict))
+        del self._callTimingList[:-MAX_RECORD_COUNT_INT]
 
     def getLastCallTiming(self) -> dict[str, object] | None:
         if not self._callTimingList:
@@ -116,6 +118,9 @@ class ChromeUserAgentPoolRepo:
 
         # Merge into the file as it is now, so a value another process saved stays.
         cacheDict = self._readCacheFile()
+        if cacheDict.get(keyStr) == valueObject:
+            return
+
         cacheDict[keyStr] = valueObject
         temporaryPath = self._cacheFilePath.with_name(
             f".{self._cacheFilePath.name}.{os.getpid()}.{threading.get_ident()}.tmp"

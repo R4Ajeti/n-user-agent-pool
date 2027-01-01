@@ -6,7 +6,8 @@ GET
 
 Headers:
 Accept: application/json
-User-Agent: n-user-agent-pool/1.0.10
+Accept-Encoding: gzip
+User-Agent: n-user-agent-pool/1.0.11
 
 Purpose:
 Fetch the latest Chrome patch versions for known MAJOR.MINOR.BUILD combinations.
@@ -21,6 +22,9 @@ GET
 Purpose:
 Fetch latest known-good Chrome versions for release channels:
 Stable, Beta, Dev, and Canary.
+
+One proxy instance reuses a response for its max-age minus its Age, at most 600
+seconds. A new instance always sends the request.
 
 If either HTTP response ends before the complete body arrives, the proxy raises
 ChromeForTestingVersionProxyError so the service can try its cache.

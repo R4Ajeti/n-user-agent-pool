@@ -5,16 +5,19 @@ at a time and waits the whole timeout on each. On a network with broken IPv6,
 every request then stalls on the IPv6 addresses before IPv4 is tried. Here the
 next address starts after a short delay, or at once when the earlier attempts
 have all failed; the first connection to succeed wins and the others are closed.
+URLs opened here also start with the address family that last won for the host, so
+only a process's first connection to a host waits for a dead family.
 """
 
 from __future__ import annotations
 
 import socket
 import threading
-from collections.abc import Callable, Sequence
-from functools import cache
+from collections.abc import Callable, MutableMapping, Sequence
+from functools import cache, partial
 from http.client import HTTPConnection, HTTPSConnection
 from typing import Any
+from urllib.error import HTTPError
 from urllib.request import HTTPHandler, HTTPSHandler, OpenerDirector, Request, build_opener
 
 from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
@@ -24,12 +27,16 @@ from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
 AddressInfo = tuple[Any, ...]
 
 
-def interleaveAddressFamilyList(addressInfoList: Sequence[AddressInfo]) -> list[AddressInfo]:
-    """Alternate address families, keeping the resolver's first family in front."""
+def interleaveAddressFamilyList(
+    addressInfoList: Sequence[AddressInfo],
+    preferredFamilyInt: int | None = None,
+) -> list[AddressInfo]:
+    """Alternate address families, starting with the preferred or the resolver's first."""
     if not addressInfoList:
         return []
 
-    firstFamily = addressInfoList[0][0]
+    familyList = [info[0] for info in addressInfoList]
+    firstFamily = preferredFamilyInt if preferredFamilyInt in familyList else familyList[0]
     preferredList = [info for info in addressInfoList if info[0] == firstFamily]
     otherList = [info for info in addressInfoList if info[0] != firstFamily]
     interleavedList: list[AddressInfo] = []
@@ -129,15 +136,21 @@ def createHappyEyeballsConnection(
     attemptDelaySecondFloat: float = HAPPY_EYEBALLS_ATTEMPT_DELAY_SECOND_FLOAT,
     addressInfoResolver: Callable[..., Sequence[AddressInfo]] = socket.getaddrinfo,
     socketFactory: Callable[..., socket.socket] = socket.socket,
+    winningFamilyByHostDict: MutableMapping[str, int] | None = None,
 ) -> socket.socket:
     """Drop-in replacement for ``socket.create_connection`` that races addresses.
 
     ``timeout`` bounds each connection attempt, as in ``create_connection``, and
     stays set on the returned socket. Raises the first error when all attempts fail.
+    With ``winningFamilyByHostDict``, the race starts with the family recorded for
+    the host and records the one that wins.
     """
     hostStr, portInt = address
+    if winningFamilyByHostDict is None:
+        winningFamilyByHostDict = {}
     addressInfoList = interleaveAddressFamilyList(
-        addressInfoResolver(hostStr, portInt, 0, socket.SOCK_STREAM)
+        addressInfoResolver(hostStr, portInt, 0, socket.SOCK_STREAM),
+        winningFamilyByHostDict.get(hostStr),
     )
     if not addressInfoList:
         raise OSError(f"getaddrinfo returned no addresses for {hostStr}")
@@ -150,6 +163,7 @@ def createHappyEyeballsConnection(
                 break
             race.start(addressInfo, timeout, source_address, socketFactory)
         connectedSocket = race.waitForResult()
+        winningFamilyByHostDict[hostStr] = connectedSocket.family
         deliveredBool = True
         return connectedSocket
     finally:
@@ -157,16 +171,23 @@ def createHappyEyeballsConnection(
             race.abandon()
 
 
+# RFC 8305 section 4: prefer addresses that were used before. Shared by the process.
+_winningFamilyByHostDict: dict[str, int] = {}
+_createRememberedConnection = partial(
+    createHappyEyeballsConnection, winningFamilyByHostDict=_winningFamilyByHostDict
+)
+
+
 class _HappyEyeballsHTTPConnection(HTTPConnection):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._create_connection = createHappyEyeballsConnection
+        self._create_connection = _createRememberedConnection
 
 
 class _HappyEyeballsHTTPSConnection(HTTPSConnection):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._create_connection = createHappyEyeballsConnection
+        self._create_connection = _createRememberedConnection
 
 
 class _HappyEyeballsHTTPHandler(HTTPHandler):
@@ -186,5 +207,13 @@ def buildHappyEyeballsUrlOpener() -> OpenerDirector:
 
 
 def openHappyEyeballsUrl(requestObject: Request | str, timeout: float) -> Any:
-    """``urllib.request.urlopen`` with racing connections; returns the same response object."""
-    return buildHappyEyeballsUrlOpener().open(requestObject, timeout=timeout)
+    """``urllib.request.urlopen`` with racing connections; returns the same response object.
+
+    An ``HTTPError`` arrives already closed: no caller reads its body, and left open it
+    would hold the connection until it is garbage collected.
+    """
+    try:
+        return buildHappyEyeballsUrlOpener().open(requestObject, timeout=timeout)
+    except HTTPError as exc:
+        exc.close()
+        raise

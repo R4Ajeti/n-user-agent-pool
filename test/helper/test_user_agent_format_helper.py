@@ -1,5 +1,9 @@
+import json
 import unittest
 
+from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
+    SUPPORTED_DESKTOP_PLATFORM_FRAGMENT_LIST,
+)
 from n_user_agent.core.helper.user_agent_format_helper import (
     buildChromeUserAgent,
     extractChromeVersionFromUserAgent,
@@ -20,6 +24,29 @@ class UserAgentFormatHelperTest(unittest.TestCase):
     def testBuildChromeUserAgentRejectsInvalidVersion(self) -> None:
         with self.assertRaises(ValueError):
             buildChromeUserAgent("latest", "X11; Linux x86_64")
+
+    def testEverySupportedPlatformMakesAValidUserAgent(self) -> None:
+        for platformFragmentStr in SUPPORTED_DESKTOP_PLATFORM_FRAGMENT_LIST:
+            with self.subTest(platformFragment=platformFragmentStr):
+                self.assertTrue(
+                    isValidChromeUserAgent(buildChromeUserAgent("150.0.7871.46", platformFragmentStr))
+                )
+
+    def testValuesTheTemplateCannotProduceAreInvalid(self) -> None:
+        validUserAgentStr = buildChromeUserAgent("150.0.7871.46", "X11; Linux x86_64")
+        for invalidValue in (
+            validUserAgentStr.replace(" AppleWebKit", "\r\nX-Extra: 1 AppleWebKit"),
+            validUserAgentStr.replace("X11;", "X11;\n"),
+            validUserAgentStr.replace("X11;", "X11; \u00e9"),
+            json.dumps({"userAgent": validUserAgentStr}),
+            f"{validUserAgentStr}\n",
+            f"{validUserAgentStr} Edg/150.0.0.0",
+            validUserAgentStr.replace("X11; Linux x86_64", ""),
+            validUserAgentStr.replace("150.0.7871.46", "latest"),
+            None,
+        ):
+            with self.subTest(invalidValue=invalidValue):
+                self.assertFalse(isValidChromeUserAgent(invalidValue))
 
     def testExtractChromeVersionFromUserAgent(self) -> None:
         userAgentStr = buildChromeUserAgent(

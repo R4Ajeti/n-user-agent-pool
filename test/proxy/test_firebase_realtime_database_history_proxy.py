@@ -1,9 +1,12 @@
 import base64
 import json
 import unittest
+from http.client import IncompleteRead
+from unittest.mock import patch
 
 from n_user_agent.core.proxy.firebase_realtime_database_history_proxy import (
     FirebaseRealtimeDatabaseHistoryProxy,
+    FirebaseRealtimeDatabaseHistoryProxyError,
 )
 
 
@@ -56,6 +59,17 @@ class FirebaseRealtimeDatabaseHistoryProxyTest(unittest.TestCase):
             "https://example-project-default-rtdb.firebaseio.com/userAgentHistory.json",
             proxy.buildHistoryUrl(),
         )
+
+    @patch("n_user_agent.core.proxy.firebase_realtime_database_history_proxy.openHappyEyeballsUrl")
+    def testInterruptedResponseRaisesProxyError(self, openUrlMock) -> None:
+        responseMock = openUrlMock.return_value.__enter__.return_value
+        responseMock.read.side_effect = IncompleteRead(b"ab", 9)
+        proxy = FirebaseRealtimeDatabaseHistoryProxy(
+            credentialBase64Str=self.buildCredentialBase64(),
+            databaseUrlStr="https://example-project-default-rtdb.firebaseio.com",
+        )
+        with self.assertRaises(FirebaseRealtimeDatabaseHistoryProxyError):
+            proxy.appendHistoryRecord(self.buildHistoryRecord())
 
 
 if __name__ == "__main__":

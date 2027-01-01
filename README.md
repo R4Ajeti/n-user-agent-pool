@@ -92,12 +92,11 @@ Return several different random user-agent strings from one lookup:
 userAgentList = service.random(channelStr="Stable", resultCount=5)
 ```
 
-Use this instead of calling `random()` in a loop: each call looks up the current
-Chrome versions, so five calls make five requests and `resultCount=5` makes one.
-The list holds no duplicates and is shorter than `resultCount` when the candidate
-pool is smaller. Its first value differs from the last one returned before it, and
-the next call avoids its final value, when alternatives exist. Zero or a negative
-`resultCount` returns an empty list without a lookup.
+The list holds no duplicates, which calling `random()` in a loop does not
+guarantee, and is shorter than `resultCount` when the candidate pool is smaller.
+Its first value differs from the last one returned before it, and the next call
+avoids its final value, when alternatives exist. Zero or a negative `resultCount`
+returns an empty list without a lookup.
 
 You can narrow the random candidate pool:
 
@@ -139,10 +138,15 @@ Chrome for Testing calls are implemented only in
 `n_user_agent/core/proxy/chrome_for_testing_version_proxy.py`. Services call
 that proxy instead of calling external URLs directly.
 
+Keep one service instance for repeated calls. It reuses a downloaded feed for as
+long as the server's `Cache-Control` and `Age` headers allow, at most 10 minutes.
+A new instance always downloads.
+
 Requests race the host's IPv6 and IPv4 addresses (RFC 8305 "Happy Eyeballs"):
-the next address starts after 0.25 seconds, or at once when the earlier ones
-failed. A network with broken IPv6 therefore no longer stalls each request for
-the full 10-second timeout per address.
+the next address starts after 0.1 seconds, or at once when the earlier ones
+failed. Later requests to that host start with the address family that won. A
+network with broken IPv6 therefore no longer stalls each request for the full
+10-second timeout per address.
 
 If a feed is unavailable or its download is interrupted, the service uses the
 cached user-agent pool for build lookups and the cached version map for channel
@@ -153,8 +157,8 @@ lookups. If the required cache has no usable data, the service raises
 
 By default the user-agent pool and the channel version map are also saved to a
 JSON file, so a new process can fall back to the last values any process
-fetched. The file is only a fallback: every lookup still asks Chrome for Testing
-first.
+fetched. The file is only a fallback: a new service instance always asks Chrome
+for Testing first.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
@@ -198,12 +202,17 @@ Stored values can include:
 - last random user-agent returned
 - latest Chrome release-channel version map
 
-Large public KeyVal values are stored in chunks, including JSON payloads.
+Large public KeyVal values are stored in chunks, including JSON payloads. A
+service instance saves the user-agent list and the version map only when they
+change. Stored user agents that do not have exactly the format this package
+generates are ignored, and a store that fails or sends an unreadable response
+does not prevent `random()` from returning a value.
 
 ## Firebase History
 
 Firebase history persistence is optional. By default, `random()` records
-returned user-agent history only in memory for the current service instance.
+returned user-agent history only in memory for the current service instance,
+which keeps the newest 10,000 history records and as many timing records.
 No Firebase configuration is required for normal package use.
 
 To append history records to Firebase Realtime Database:

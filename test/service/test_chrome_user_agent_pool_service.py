@@ -1,3 +1,4 @@
+import json
 import os
 import random
 import sys
@@ -26,6 +27,7 @@ from n_user_agent.core.proxy.firebase_realtime_database_history_proxy import (
     FirebaseRealtimeDatabaseHistoryProxyError,
 )
 from n_user_agent.core.proxy.chrome_for_testing_version_proxy import ChromeForTestingVersionProxyError
+from n_user_agent.core.proxy.key_val_store_proxy import KeyValStoreProxy
 from n_user_agent.core.service.chrome_user_agent_pool_error import ChromeUserAgentPoolUnavailableError
 from n_user_agent.core.repo.chrome_user_agent_pool_repo import ChromeUserAgentPoolRepo
 from n_user_agent.core.service.chrome_user_agent_pool_service import ChromeUserAgentPoolService
@@ -155,6 +157,11 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
             firebaseRealtimeDatabaseHistoryProxy=firebaseRealtimeDatabaseHistoryProxy,
             chromeUserAgentPoolRepo=ChromeUserAgentPoolRepo(),
             randomGenerator=randomGenerator or random.Random(7),
+        )
+
+    def buildRealKeyValStore(self):
+        return KeyValStoreProxy(
+            baseUrlStr="https://keyval.example.invalid", authTokenStr="", namespaceStr=""
         )
 
     def testLatestReturnsOneLatestUserAgentString(self) -> None:
@@ -396,6 +403,83 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
 
         with self.assertRaises(ChromeUserAgentPoolUnavailableError):
             service.latest()
+
+    @patch("n_user_agent.core.proxy.chrome_for_testing_version_proxy.openHappyEyeballsUrl")
+    def testRepeatedCallsShareOneDownload(self, openUrlMock) -> None:
+        responseMock = openUrlMock.return_value.__enter__.return_value
+        responseMock.headers = {"Cache-Control": "max-age=600"}
+        responseMock.read.return_value = json.dumps(
+            {"channels": {"Stable": {"version": "150.0.7871.46"}}}
+        ).encode()
+        service = ChromeUserAgentPoolService(
+            keyValStoreProxy=FakeKeyValStoreProxy(),
+            chromeUserAgentPoolRepo=ChromeUserAgentPoolRepo(),
+        )
+        for _ in range(5):
+            self.assertIn("Chrome/150.0.7871.46", service.random(channelStr="Stable"))
+        self.assertEqual(1, openUrlMock.call_count)
+
+    @patch("n_user_agent.core.proxy.key_val_store_proxy.openHappyEyeballsUrl")
+    def testRandomSurvivesAnInterruptedKeyValServer(self, openUrlMock) -> None:
+        openUrlMock.side_effect = IncompleteRead(b"ab", 9)
+        service = self.buildService(keyValStore=self.buildRealKeyValStore())
+        self.assertIn("Chrome/150.0.7871.46", service.random(channelStr="Stable"))
+
+    def testUnchangedValueIsSavedToKeyValOnce(self) -> None:
+        keyValStore = FakeKeyValStoreProxy()
+        service = self.buildService(keyValStore=keyValStore)
+        with patch.object(keyValStore, "setJson", side_effect=[False, True, True]) as setJsonMock:
+            # The first save is rejected, so the second call tries again.
+            for expectedSaveCount in (1, 2, 2):
+                service.channelVersionMap()
+                self.assertEqual(expectedSaveCount, setJsonMock.call_count)
+
+            changedVersionMap = {"Stable": "153.0.8000.1"}
+            service.chromeForTestingVersionProxy.channelVersionMapValue = changedVersionMap
+            service.channelVersionMap()
+        self.assertEqual(3, setJsonMock.call_count)
+        self.assertEqual({"channelVersionMap": changedVersionMap}, setJsonMock.call_args.args[1])
+
+    def testUnchangedPoolIsSavedToKeyValOnce(self) -> None:
+        keyValStore = FakeKeyValStoreProxy()
+        service = self.buildService(keyValStore=keyValStore)
+        with patch.object(keyValStore, "setJson", wraps=keyValStore.setJson) as setJsonMock:
+            service.random()
+            service.latest(2)
+        self.assertEqual(1, setJsonMock.call_count)
+
+    def testMissingLastRandomUserAgentIsReadOnce(self) -> None:
+        keyValStore = FakeKeyValStoreProxy()
+        service = self.buildService(keyValStore=keyValStore)
+        with patch.object(keyValStore, "getJson", wraps=keyValStore.getJson) as getJsonMock:
+            service.random()
+        getJsonMock.assert_not_called()
+
+    def testLastRandomUserAgentStoredAsJsonIsNotRepeated(self) -> None:
+        # This generator repeats its choice unless the last value is excluded.
+        previousUserAgentStr = self.buildService(randomGenerator=FirstChoiceRandom()).random()
+        for valueObject in (previousUserAgentStr, {"userAgent": previousUserAgentStr}):
+            keyValStore = self.buildRealKeyValStore()
+            service = self.buildService(
+                keyValStore=keyValStore, randomGenerator=FirstChoiceRandom()
+            )
+            with self.subTest(value=valueObject), patch.object(
+                keyValStore, "getValue", return_value=json.dumps(valueObject)
+            ), patch.object(keyValStore, "setValue", return_value=True):
+                self.assertNotEqual(previousUserAgentStr, service.random())
+
+    def testInvalidCountIsRejectedBeforeALookup(self) -> None:
+        # A lookup would raise ChromeUserAgentPoolUnavailableError on this service.
+        service = self.buildService(shouldRaiseBool=True)
+        for callFunc in (
+            lambda: service.latest("2"),
+            lambda: service.latestByChannel("Stable", "2"),
+            lambda: service.random(count="2"),
+            lambda: service.random(channelStr="Stable", count="2"),
+            lambda: service.history("2"),
+        ):
+            with self.assertRaises(ValueError):
+                callFunc()
 
     def testInvalidRemoteResponsesRaiseWhenNoCacheExists(self) -> None:
         service = self.buildService(versionList=["invalid", "", None])

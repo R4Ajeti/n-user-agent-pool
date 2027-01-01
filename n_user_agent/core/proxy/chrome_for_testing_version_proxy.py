@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from http.client import HTTPException
 from typing import Any
 from urllib.request import Request
@@ -13,6 +15,7 @@ from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     CHROME_FOR_TESTING_CHANNELS_KEY_STR,
     CHROME_FOR_TESTING_LAST_KNOWN_GOOD_VERSION_URL_STR,
     CHROME_FOR_TESTING_LATEST_PATCH_VERSION_URL_STR,
+    CHROME_FOR_TESTING_MAX_REUSE_SECOND_INT,
     CHROME_FOR_TESTING_VERSION_KEY_STR,
     CORE_LOGGER_NAME_STR,
     DEBUGGING_ENV_STR,
@@ -21,6 +24,10 @@ from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     PACKAGE_USER_AGENT_STR,
 )
 from n_user_agent.core.helper.happy_eyeballs_connection_helper import openHappyEyeballsUrl
+from n_user_agent.core.helper.http_response_helper import (
+    getHttpResponseFreshSecond,
+    readHttpResponseBody,
+)
 from n_user_agent.core.helper.logger_config_helper import configureLoggingFromEnv
 
 
@@ -33,12 +40,31 @@ class ChromeForTestingVersionProxyError(Exception):
     pass
 
 
+@dataclass(frozen=True)
+class _FeedResponse:
+    bodyByte: bytes
+    requestedAtSecondFloat: float
+    freshSecondInt: int
+
+    def isFresh(self, nowSecondFloat: float) -> bool:
+        # The lower bound drops the response when the system clock was set back.
+        return 0 <= nowSecondFloat - self.requestedAtSecondFloat < self.freshSecondInt
+
+
 class ChromeForTestingVersionProxy:
+    """Reads the Chrome for Testing feeds.
+
+    Each instance reuses a feed response for as long as its server allows, at most
+    ``CHROME_FOR_TESTING_MAX_REUSE_SECOND_INT``. A new instance always downloads.
+    """
+
     def __init__(
         self,
         latestPatchVersionUrlStr: str = CHROME_FOR_TESTING_LATEST_PATCH_VERSION_URL_STR,
         lastKnownGoodVersionUrlStr: str = CHROME_FOR_TESTING_LAST_KNOWN_GOOD_VERSION_URL_STR,
         timeoutSecondInt: int = DEFAULT_TIMEOUT_SECOND_INT,
+        # Wall clock: a monotonic one can stop while the computer sleeps.
+        currentTimeFunc: Callable[[], float] = time.time,
     ) -> None:
         configureLoggingFromEnv(
             CORE_LOGGER_NAME_STR,
@@ -48,6 +74,8 @@ class ChromeForTestingVersionProxy:
         self.latestPatchVersionUrlStr = latestPatchVersionUrlStr
         self.lastKnownGoodVersionUrlStr = lastKnownGoodVersionUrlStr
         self.timeoutSecondInt = timeoutSecondInt
+        self.currentTimeFunc = currentTimeFunc
+        self._feedResponseByUrlDict: dict[str, _FeedResponse] = {}
         logger.debug(
             "Chrome for Testing proxy initialized latestPatchUrl=%s lastKnownGoodUrl=%s timeoutSecond=%s",
             self.latestPatchVersionUrlStr,
@@ -82,22 +110,38 @@ class ChromeForTestingVersionProxy:
         return channelVersionMap
 
     def fetchJsonPayload(self, urlStr: str) -> dict[str, Any]:
+        feedResponse = self._feedResponseByUrlDict.get(urlStr)
+        if feedResponse is not None and feedResponse.isFresh(self.currentTimeFunc()):
+            logger.debug("Chrome for Testing JSON response reused url=%s", urlStr)
+        else:
+            feedResponse = self._downloadFeedResponse(urlStr)
+
+        payloadDict = self._parseJsonPayload(urlStr, feedResponse.bodyByte)
+        # Stored after parsing, so the next call asks again for an unreadable response.
+        self._feedResponseByUrlDict[urlStr] = feedResponse
+        return payloadDict
+
+    def _downloadFeedResponse(self, urlStr: str) -> _FeedResponse:
         logger.debug("Chrome for Testing JSON request start url=%s", urlStr)
         requestObject = Request(
             urlStr,
             headers={
                 "Accept": "application/json",
+                "Accept-Encoding": "gzip",
                 "User-Agent": PACKAGE_USER_AGENT_STR,
             },
         )
+        requestedAtSecondFloat = self.currentTimeFunc()
 
         try:
             with openHappyEyeballsUrl(requestObject, timeout=self.timeoutSecondInt) as responseObject:
-                rawPayloadByte = responseObject.read()
-                logger.debug(
-                    "Chrome for Testing JSON request success url=%s byteCount=%s",
-                    urlStr,
-                    len(rawPayloadByte),
+                feedResponse = _FeedResponse(
+                    bodyByte=readHttpResponseBody(responseObject),
+                    requestedAtSecondFloat=requestedAtSecondFloat,
+                    freshSecondInt=min(
+                        getHttpResponseFreshSecond(responseObject.headers),
+                        CHROME_FOR_TESTING_MAX_REUSE_SECOND_INT,
+                    ),
                 )
         except (OSError, HTTPException) as exc:
             logger.debug(
@@ -109,8 +153,17 @@ class ChromeForTestingVersionProxy:
                 f"Unable to fetch Chrome for Testing payload from {urlStr}"
             ) from exc
 
+        logger.debug(
+            "Chrome for Testing JSON request success url=%s byteCount=%s freshSecond=%s",
+            urlStr,
+            len(feedResponse.bodyByte),
+            feedResponse.freshSecondInt,
+        )
+        return feedResponse
+
+    def _parseJsonPayload(self, urlStr: str, payloadByte: bytes) -> dict[str, Any]:
         try:
-            payloadObject = json.loads(rawPayloadByte.decode("utf-8"))
+            payloadObject = json.loads(payloadByte.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             logger.debug(
                 "Chrome for Testing JSON parse failed url=%s errorType=%s",

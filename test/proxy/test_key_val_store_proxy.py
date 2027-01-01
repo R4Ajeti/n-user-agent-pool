@@ -1,5 +1,8 @@
 import json
+import threading
 import unittest
+from http.client import BadStatusLine, IncompleteRead
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
@@ -8,7 +11,7 @@ from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     KEY_VAL_PUBLIC_BASE_URL_STR,
 )
 from n_user_agent.core.helper.key_val_key_hash_helper import hashKeyValKey
-from n_user_agent.core.proxy.key_val_store_proxy import KeyValStoreProxy
+from n_user_agent.core.proxy.key_val_store_proxy import KeyValStoreProxy, KeyValStoreProxyError
 
 
 class FakeHttpResponse:
@@ -70,7 +73,7 @@ class KeyValStoreProxyTest(unittest.TestCase):
         )
 
     @patch("n_user_agent.core.proxy.key_val_store_proxy.configureLoggingFromEnv")
-    @patch("n_user_agent.core.proxy.key_val_store_proxy.urlopen")
+    @patch("n_user_agent.core.proxy.key_val_store_proxy.openHappyEyeballsUrl")
     def testKeyvalLogsOmitUrlCredentials(self, urlOpenMock, configureMock) -> None:
         urlOpenMock.return_value = FakeHttpResponse("cached")
         keyStr = "user_agent_pool_last_random_user_agent"
@@ -151,14 +154,14 @@ class KeyValStoreProxyTest(unittest.TestCase):
             proxy.buildSafeChunkGetUrlListForLog(keyStr, 2),
         )
 
-    @patch("n_user_agent.core.proxy.key_val_store_proxy.urlopen")
+    @patch("n_user_agent.core.proxy.key_val_store_proxy.openHappyEyeballsUrl")
     def testPublicKeyValWithoutNamespaceDoesNotCallHttp(self, urlOpenMock) -> None:
         proxy = KeyValStoreProxy(baseUrlStr=KEY_VAL_PUBLIC_BASE_URL_STR, namespaceStr="")
         self.assertIsNone(proxy.getValue("user_agent_pool_last_random_user_agent"))
         self.assertFalse(proxy.setValue("user_agent_pool_last_random_user_agent", "hello"))
         urlOpenMock.assert_not_called()
 
-    @patch("n_user_agent.core.proxy.key_val_store_proxy.urlopen")
+    @patch("n_user_agent.core.proxy.key_val_store_proxy.openHappyEyeballsUrl")
     def testPublicSetValueUsesPostSetApiWithJsonBody(self, urlOpenMock) -> None:
         namespaceStr = "unit-test"
         urlOpenMock.return_value = FakeHttpResponse('{"status":"SUCCESS"}')
@@ -186,6 +189,53 @@ class KeyValStoreProxyTest(unittest.TestCase):
 
         self.assertEqual("chunked:3", proxy.valueByKeyDict[keyStr])
         self.assertEqual(payloadDict, proxy.getJson(keyStr))
+
+    def testRejectedChunkStopsTheWriteBeforeTheMarker(self) -> None:
+        proxy = RecordingPublicKeyValStoreProxy()
+        with patch.object(proxy, "setValue", side_effect=[True, False]) as setValueMock:
+            self.assertFalse(proxy.setLargeValue("key", "x" * 300))
+        self.assertEqual(
+            ["key_chunk_0", "key_chunk_1"],
+            [callObject.args[0] for callObject in setValueMock.call_args_list],
+        )
+
+    def testInterruptedOrUnreadableResponseRaisesProxyError(self) -> None:
+        for errorObject in (IncompleteRead(b"ab", 9), BadStatusLine("?"), TimeoutError()):
+            with self.subTest(error=type(errorObject).__name__), patch(
+                "n_user_agent.core.proxy.key_val_store_proxy.openHappyEyeballsUrl",
+                side_effect=errorObject,
+            ):
+                self.assertProxyErrorOnReadAndWrite("https://keyval.example.invalid/store")
+
+    def testMalformedBaseUrlRaisesProxyError(self) -> None:
+        for baseUrlStr in ("keyval.example.invalid/store", "https://keyval.example.invalid:port"):
+            with self.subTest(baseUrl=baseUrlStr):
+                self.assertProxyErrorOnReadAndWrite(baseUrlStr)
+
+    def assertProxyErrorOnReadAndWrite(self, baseUrlStr) -> None:
+        proxy = KeyValStoreProxy(baseUrlStr=baseUrlStr, authTokenStr="", namespaceStr="")
+        with self.assertRaises(KeyValStoreProxyError):
+            proxy.getValue("key")
+        with self.assertRaises(KeyValStoreProxyError):
+            proxy.setValue("key", "value")
+
+    def testMissingValueOnARealServerIsACacheMiss(self) -> None:
+        class MissingHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_error(404)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), MissingHandler)
+        # Stopping the server waits for its next poll, by default up to 0.5 seconds.
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        proxy = KeyValStoreProxy(
+            baseUrlStr=f"http://127.0.0.1:{server.server_address[1]}", authTokenStr="", namespaceStr=""
+        )
+        self.assertIsNone(proxy.getValue("key"))
 
 
 if __name__ == "__main__":

@@ -4,7 +4,10 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
+from urllib.error import HTTPError
 
+from n_user_agent.core.helper import happy_eyeballs_connection_helper
 from n_user_agent.core.helper.happy_eyeballs_connection_helper import (
     createHappyEyeballsConnection,
     interleaveAddressFamilyList,
@@ -30,7 +33,7 @@ class FakeSocketFactory:
         self.socketList = []
 
     def __call__(self, familyInt, typeInt, protocolInt):
-        fakeSocket = FakeSocket(self.behaviorByHost)
+        fakeSocket = FakeSocket(self.behaviorByHost, familyInt)
         self.socketList.append(fakeSocket)
         return fakeSocket
 
@@ -39,8 +42,9 @@ class FakeSocketFactory:
 
 
 class FakeSocket:
-    def __init__(self, behaviorByHost):
+    def __init__(self, behaviorByHost, familyInt):
         self.behaviorByHost = behaviorByHost
+        self.family = familyInt
         self.hostStr = None
         self.timeout = None
         self.closed = threading.Event()
@@ -61,7 +65,7 @@ class FakeSocket:
         self.closed.set()
 
 
-def connect(addressInfoList, behaviorByHost, attemptDelaySecondFloat=0.1):
+def connect(addressInfoList, behaviorByHost, attemptDelaySecondFloat=0.1, winningFamilyByHostDict=None):
     socketFactory = FakeSocketFactory(behaviorByHost)
     startedFloat = time.monotonic()
     try:
@@ -71,6 +75,7 @@ def connect(addressInfoList, behaviorByHost, attemptDelaySecondFloat=0.1):
             attemptDelaySecondFloat=attemptDelaySecondFloat,
             addressInfoResolver=lambda *args: addressInfoList,
             socketFactory=socketFactory,
+            winningFamilyByHostDict=winningFamilyByHostDict,
         )
     finally:
         elapsedFloat = time.monotonic() - startedFloat
@@ -85,6 +90,37 @@ class HappyEyeballsConnectionHelperTest(unittest.TestCase):
         )
         self.assertEqual([IPV4_A, IPV6_A, IPV4_B], interleaveAddressFamilyList([IPV4_A, IPV4_B, IPV6_A]))
         self.assertEqual([], interleaveAddressFamilyList([]))
+
+    def testInterleaveStartsWithThePreferredFamilyWhenTheHostHasIt(self) -> None:
+        self.assertEqual(
+            [IPV4_A, IPV6_A, IPV4_B, IPV6_B],
+            interleaveAddressFamilyList([IPV6_A, IPV6_B, IPV4_A, IPV4_B], socket.AF_INET),
+        )
+        self.assertEqual([IPV6_A], interleaveAddressFamilyList([IPV6_A], socket.AF_INET))
+
+    def testNextConnectionStartsWithTheFamilyThatWon(self) -> None:
+        winningFamilyByHostDict = {}
+        behaviorByHost = {"2001:db8::a": ("timeout", 1.0), "192.0.2.1": ("ok", 0)}
+        connect([IPV6_A, IPV4_A], behaviorByHost, 0.1, winningFamilyByHostDict)
+        self.assertEqual({"example.test": socket.AF_INET}, winningFamilyByHostDict)
+
+        # With a 5 second delay, only skipping the dead family makes this one quick.
+        connectedSocket, elapsedFloat, socketFactory = connect(
+            [IPV6_A, IPV4_A], behaviorByHost, 5, winningFamilyByHostDict
+        )
+        self.assertEqual("192.0.2.1", connectedSocket.hostStr)
+        self.assertLess(elapsedFloat, 1)
+        self.assertEqual(1, len(socketFactory.socketList))
+
+    def testRecordedFamilyIsReplacedWhenItStopsWorking(self) -> None:
+        winningFamilyByHostDict = {"example.test": socket.AF_INET}
+        connectedSocket, _, _ = connect(
+            [IPV6_A, IPV4_A],
+            {"2001:db8::a": ("ok", 0), "192.0.2.1": ("fail", 0)},
+            winningFamilyByHostDict=winningFamilyByHostDict,
+        )
+        self.assertEqual("2001:db8::a", connectedSocket.hostStr)
+        self.assertEqual({"example.test": socket.AF_INET6}, winningFamilyByHostDict)
 
     def testHangingAddressDoesNotDelayTheNextOne(self) -> None:
         connectedSocket, elapsedFloat, socketFactory = connect(
@@ -139,16 +175,35 @@ class JsonHandler(BaseHTTPRequestHandler):
         pass
 
 
+class UnavailableHandler(JsonHandler):
+    def do_GET(self):
+        self.send_error(503)
+
+
 class HappyEyeballsUrlOpenTest(unittest.TestCase):
-    def testOpensALocalUrl(self) -> None:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), JsonHandler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+    def startServer(self, handlerClass=JsonHandler) -> str:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handlerClass)
+        # Stopping the server waits for its next poll, by default up to 0.5 seconds.
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
+        return f"http://localhost:{server.server_address[1]}"
 
-        urlStr = f"http://localhost:{server.server_address[1]}/feed.json"
-        with openHappyEyeballsUrl(urlStr, timeout=5) as responseObject:
+    def testOpensALocalUrl(self) -> None:
+        with openHappyEyeballsUrl(f"{self.startServer()}/feed.json", timeout=5) as responseObject:
             self.assertEqual({"path": "/feed.json"}, json.loads(responseObject.read()))
+
+    def testOpenedUrlsShareTheWinningFamily(self) -> None:
+        winningFamilyByHostDict = happy_eyeballs_connection_helper._winningFamilyByHostDict
+        with patch.dict(winningFamilyByHostDict, clear=True):
+            openHappyEyeballsUrl(self.startServer(), timeout=5).close()
+            self.assertEqual({"localhost": socket.AF_INET}, winningFamilyByHostDict)
+
+    def testHttpErrorArrivesWithItsConnectionClosed(self) -> None:
+        with self.assertRaises(HTTPError) as errorContext:
+            openHappyEyeballsUrl(self.startServer(UnavailableHandler), timeout=5)
+        self.assertEqual(503, errorContext.exception.code)
+        self.assertTrue(errorContext.exception.fp.closed)
 
 
 if __name__ == "__main__":

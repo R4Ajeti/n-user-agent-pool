@@ -122,6 +122,7 @@ class ChromeUserAgentPoolService:
         )
         self.userAgentHistoryRepo = userAgentHistoryRepo or UserAgentHistoryRepo()
         self.randomGenerator = randomGenerator or secrets.SystemRandom()
+        self._savedKeyValJsonDict: dict[str, Any] = {}
         logger.debug(
             "Chrome user-agent pool service initialized randomGenerator=%s historyBackend=%s cacheFile=%s",
             type(self.randomGenerator).__name__,
@@ -134,6 +135,7 @@ class ChromeUserAgentPoolService:
 
     def _latest(self, count: int | None = None) -> str | list[str]:
         logger.debug("Latest user-agent requested count=%s", count)
+        self.validateCount(count)
         userAgentList = self.getFreshOrCachedUserAgents()
         resultObject = self.sliceUserAgentResult(userAgentList, count)
         logger.debug(
@@ -284,6 +286,7 @@ class ChromeUserAgentPoolService:
         count: int | None = None,
     ) -> str | list[str]:
         logger.debug("Latest user-agent by channel requested channel=%s count=%s", channelStr, count)
+        self.validateCount(count)
         userAgentList = self.getLatestByChannelUserAgentList(channelStr)
         resultObject = self.sliceUserAgentResult(userAgentList, count)
         logger.debug(
@@ -387,9 +390,7 @@ class ChromeUserAgentPoolService:
         return self.runTimedOperation("history", lambda: self._history(count))
 
     def _history(self, count: int | None = None) -> list[dict[str, object]]:
-        if count is not None and not isinstance(count, int):
-            raise ValueError("count must be an integer.")
-
+        self.validateCount(count)
         return self.userAgentHistoryRepo.getHistoryRecordList(count)
 
     def fetchLatestChromeVersions(self) -> list[str]:
@@ -519,6 +520,7 @@ class ChromeUserAgentPoolService:
         count: int | None = None,
         platformFamilyList: str | Sequence[str] | None = None,
     ) -> list[str]:
+        self.validateCount(count)
         cleanReleaseChannelList = self.normalizeReleaseChannelList(releaseChannelList)
         cleanPlatformFamilyList = self.normalizePlatformFamilyList(platformFamilyList)
 
@@ -632,7 +634,7 @@ class ChromeUserAgentPoolService:
             len(cleanUserAgentList),
         )
 
-        keyValSavedBool = self.safeSetKeyValJson(
+        keyValSavedBool = self.saveChangedKeyValJson(
             KEY_VAL_USER_AGENT_LIST_KEY_STR,
             {USER_AGENT_LIST_JSON_KEY_STR: cleanUserAgentList},
         )
@@ -848,7 +850,7 @@ class ChromeUserAgentPoolService:
             cleanChannelVersionMap,
         )
 
-        keyValSavedBool = self.safeSetKeyValJson(
+        keyValSavedBool = self.saveChangedKeyValJson(
             KEY_VAL_CHANNEL_VERSION_MAP_KEY_STR,
             {CHANNEL_VERSION_MAP_JSON_KEY_STR: cleanChannelVersionMap},
         )
@@ -894,7 +896,10 @@ class ChromeUserAgentPoolService:
             KEY_VAL_LAST_RANDOM_USER_AGENT_KEY_STR,
         )
         rawValueObject = self.safeGetKeyValValue(KEY_VAL_LAST_RANDOM_USER_AGENT_KEY_STR)
-        if isinstance(rawValueObject, str) and isValidChromeUserAgent(rawValueObject):
+        if rawValueObject is None:
+            return None
+
+        if isValidChromeUserAgent(rawValueObject):
             logger.debug(
                 "Keyval last random user-agent raw value read key=%s chromeVersion=%s platformFamily=%s",
                 KEY_VAL_LAST_RANDOM_USER_AGENT_KEY_STR,
@@ -909,7 +914,7 @@ class ChromeUserAgentPoolService:
         else:
             candidateObject = valueObject
 
-        if isinstance(candidateObject, str) and isValidChromeUserAgent(candidateObject):
+        if isValidChromeUserAgent(candidateObject):
             logger.debug(
                 "Keyval last random user-agent read key=%s chromeVersion=%s platformFamily=%s",
                 KEY_VAL_LAST_RANDOM_USER_AGENT_KEY_STR,
@@ -987,6 +992,20 @@ class ChromeUserAgentPoolService:
         except (KeyValStoreProxyError, AttributeError):
             logger.debug("Safe Keyval value get failed key=%s", keyStr)
             return None
+
+    def saveChangedKeyValJson(self, keyStr: str, valueObject: Any) -> bool:
+        """Save to Keyval unless this service has already saved the same value.
+
+        Public KeyVal stores the pool in hundreds of chunks, one request each.
+        """
+        if self._savedKeyValJsonDict.get(keyStr) == valueObject:
+            logger.debug("Keyval JSON set skipped key=%s reason=unchanged", keyStr)
+            return True
+
+        savedBool = self.safeSetKeyValJson(keyStr, valueObject)
+        if savedBool:
+            self._savedKeyValJsonDict[keyStr] = valueObject
+        return savedBool
 
     def safeSetKeyValJson(self, keyStr: str, valueObject: Any) -> bool:
         try:
@@ -1174,16 +1193,18 @@ class ChromeUserAgentPoolService:
                 "No valid Chrome user-agent strings are available."
             )
 
+        self.validateCount(count)
         if count is None:
             return userAgentList[0]
-
-        if not isinstance(count, int):
-            raise ValueError("count must be an integer.")
 
         if count <= 0:
             return []
 
         return list(userAgentList[:count])
+
+    def validateCount(self, count: int | None) -> None:
+        if count is not None and not isinstance(count, int):
+            raise ValueError("count must be an integer.")
 
     def resolveRandomReleaseChannelList(
         self,
