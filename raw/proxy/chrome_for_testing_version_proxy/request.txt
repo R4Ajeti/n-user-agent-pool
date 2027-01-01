@@ -7,7 +7,7 @@ GET
 Headers:
 Accept: application/json
 Accept-Encoding: gzip
-User-Agent: n-user-agent-pool/1.0.11
+User-Agent: n-user-agent-pool/1.0.12
 
 Purpose:
 Fetch the latest Chrome patch versions for known MAJOR.MINOR.BUILD combinations.

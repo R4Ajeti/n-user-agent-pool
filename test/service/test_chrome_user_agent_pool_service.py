@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import io
 import logging
+from collections import Counter
 from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +14,9 @@ from unittest.mock import patch
 from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     CORE_LOGGER_NAME_STR,
     KEY_VAL_LAST_RANDOM_USER_AGENT_KEY_STR,
+    KEY_VAL_USER_AGENT_LIST_KEY_STR,
+    MAX_CHROME_VERSION_COUNT_INT,
+    SUPPORTED_DESKTOP_PLATFORM_FRAGMENT_LIST,
     TIMING_DURATION_MILLISECOND_JSON_KEY_STR,
     TIMING_DURATION_SECOND_JSON_KEY_STR,
     TIMING_ERROR_TYPE_JSON_KEY_STR,
@@ -22,6 +26,12 @@ from n_user_agent.core.constant.chrome_user_agent_pool_constant import (
     TIMING_TIMING_JSON_KEY_STR,
     USER_AGENT_HISTORY_BACKEND_ENV_STR,
     USER_AGENT_HISTORY_FIREBASE_REALTIME_DATABASE_BACKEND_STR,
+    USER_AGENT_LIST_JSON_KEY_STR,
+)
+from n_user_agent.core.helper.user_agent_format_helper import (
+    extractChromeVersionFromUserAgent,
+    getDesktopPlatformFamily,
+    parseChromeUserAgent,
 )
 from n_user_agent.core.proxy.firebase_realtime_database_history_proxy import (
     FirebaseRealtimeDatabaseHistoryProxyError,
@@ -85,6 +95,19 @@ class FakeKeyValStoreProxy:
 class FirstChoiceRandom:
     def choice(self, valueList):
         return valueList[0]
+
+
+# Six major versions with ten builds each, newest first.
+WIDE_VERSION_LIST = [
+    f"{majorInt}.0.{majorInt * 50 + buildInt}.0"
+    for majorInt in range(155, 149, -1)
+    for buildInt in range(9, -1, -1)
+]
+PLATFORM_COUNT_INT = len(SUPPORTED_DESKTOP_PLATFORM_FRAGMENT_LIST)
+
+
+def getVersionList(userAgentList):
+    return [extractChromeVersionFromUserAgent(value) for value in userAgentList]
 
 
 class FakeUserAgentHistoryProxy:
@@ -333,6 +356,140 @@ class ChromeUserAgentPoolServiceTest(unittest.TestCase):
                 self.assertEqual([], service.random(resultCount=resultCount))
         with self.assertRaises(ValueError):
             service.random(resultCount="2")
+
+    def testBatchReturnsTheWantedNumberFromEveryBuild(self) -> None:
+        everyCombinationInt = len(WIDE_VERSION_LIST) * PLATFORM_COUNT_INT
+        for resultCount, expectedInt in (
+            (1, 1),
+            (500, 500),
+            (everyCombinationInt - 1, everyCombinationInt - 1),
+            (everyCombinationInt + 1, everyCombinationInt),
+            (sys.maxsize + 1, everyCombinationInt),
+        ):
+            with self.subTest(resultCount=resultCount):
+                service = self.buildService(versionList=WIDE_VERSION_LIST)
+                userAgentList = service.random(resultCount=resultCount)
+                self.assertEqual(expectedInt, len(userAgentList))
+                self.assertEqual(expectedInt, len(set(userAgentList)))
+
+    def testBatchVariesVersionAndPlatformAsMuchAsPossible(self) -> None:
+        for seedInt in range(10):
+            with self.subTest(seed=seedInt):
+                service = self.buildService(
+                    versionList=WIDE_VERSION_LIST, randomGenerator=random.Random(seedInt)
+                )
+                userAgentList = service.random(resultCount=len(WIDE_VERSION_LIST))
+                versionList = getVersionList(userAgentList)
+                majorList = [versionStr.partition(".")[0] for versionStr in versionList]
+                platformList = [parseChromeUserAgent(value)[0] for value in userAgentList]
+
+                self.assertEqual(set(WIDE_VERSION_LIST), set(versionList))
+                for startInt in range(0, len(majorList), 6):
+                    self.assertEqual(6, len(set(majorList[startInt : startInt + 6])))
+                self.assertEqual(
+                    {"Windows": 20, "macOS": 20, "Linux": 20},
+                    Counter(map(getDesktopPlatformFamily, platformList)),
+                )
+                # Every platform has been used once the largest family, six, has taken its turns.
+                self.assertEqual(
+                    set(SUPPORTED_DESKTOP_PLATFORM_FRAGMENT_LIST), set(platformList[:18])
+                )
+
+    def testSmallBatchesSpreadOverEveryMajorVersionAndDiffer(self) -> None:
+        service = self.buildService(versionList=WIDE_VERSION_LIST)
+        versionSetList = [
+            set(getVersionList(service.random(resultCount=6))) for _ in range(10)
+        ]
+        for versionSet in versionSetList:
+            self.assertEqual(6, len({versionStr.partition(".")[0] for versionStr in versionSet}))
+        self.assertEqual(10, len(set(map(frozenset, versionSetList))))
+
+    def testBatchCountKeepsToTheNewestUserAgents(self) -> None:
+        service = self.buildService(versionList=WIDE_VERSION_LIST)
+        newestPoolInt = MAX_CHROME_VERSION_COUNT_INT * PLATFORM_COUNT_INT
+        # The 24 newest builds have 9 user agents each on Linux and Windows.
+        for platformFamilyList, countList in (
+            (None, (1, 20, newestPoolInt)),
+            (["Linux", "Windows"], (1, 20, MAX_CHROME_VERSION_COUNT_INT * 9)),
+        ):
+            for count in countList:
+                with self.subTest(count=count, platformFamilyList=platformFamilyList):
+                    optionDict = {"count": count, "platformFamilyList": platformFamilyList}
+                    userAgentList = service.random(**optionDict, resultCount=9999)
+                    self.assertEqual(count, len(userAgentList))
+                    self.assertEqual(
+                        sorted(service.getRandomCandidateUserAgentList(**optionDict)),
+                        sorted(userAgentList),
+                    )
+
+        # A small batch keeps to them as well, although the older builds would vary more.
+        self.assertLessEqual(
+            set(getVersionList(service.random(count=newestPoolInt, resultCount=6))),
+            set(WIDE_VERSION_LIST[:MAX_CHROME_VERSION_COUNT_INT]),
+        )
+
+        # A batch can also reach further back than the pool that single values come from.
+        userAgentList = service.random(count=newestPoolInt + PLATFORM_COUNT_INT, resultCount=9999)
+        self.assertEqual(newestPoolInt + PLATFORM_COUNT_INT, len(userAgentList))
+        self.assertEqual(
+            set(WIDE_VERSION_LIST[: MAX_CHROME_VERSION_COUNT_INT + 1]),
+            set(getVersionList(userAgentList)),
+        )
+
+    def testBatchKeepsToThePlatformFamily(self) -> None:
+        service = self.buildService(versionList=WIDE_VERSION_LIST)
+        userAgentList = service.random(platformFamilyList="Windows", resultCount=50)
+        self.assertEqual(50, len(set(getVersionList(userAgentList))))
+        self.assertEqual({"Windows"}, set(map(getDesktopPlatformFamily, userAgentList)))
+
+    def testBatchOfOneDoesNotRepeatThePreviousValue(self) -> None:
+        service = self.buildService()
+        previousUserAgentStr = None
+        for _ in range(30):
+            [userAgentStr] = service.random(
+                channelStr="Stable", platformFamilyList="Windows", resultCount=1
+            )
+            self.assertNotEqual(previousUserAgentStr, userAgentStr)
+            previousUserAgentStr = userAgentStr
+
+    def testBatchReadsTheFeedOnceAndSavesOnlyTheNewestBuilds(self) -> None:
+        keyValStore = FakeKeyValStoreProxy()
+        service = self.buildService(versionList=WIDE_VERSION_LIST, keyValStore=keyValStore)
+        proxy = service.chromeForTestingVersionProxy
+        with patch.object(
+            proxy, "fetchLatestChromeVersionList", wraps=proxy.fetchLatestChromeVersionList
+        ) as fetchMock:
+            service.random(resultCount=500)
+
+        fetchMock.assert_called_once_with()
+        newestUserAgentList = service.generateUserAgents(
+            WIDE_VERSION_LIST[:MAX_CHROME_VERSION_COUNT_INT]
+        )
+        self.assertEqual(newestUserAgentList, service.chromeUserAgentPoolRepo.getUserAgentList())
+        self.assertEqual(
+            newestUserAgentList,
+            keyValStore.store[KEY_VAL_USER_AGENT_LIST_KEY_STR][USER_AGENT_LIST_JSON_KEY_STR],
+        )
+
+    def testBatchWithoutTheFeedUsesTheCachedPool(self) -> None:
+        service = self.buildService(shouldRaiseBool=True)
+        cachedUserAgentList = service.generateUserAgents(WIDE_VERSION_LIST[:3])
+        service.chromeUserAgentPoolRepo.saveUserAgentList(cachedUserAgentList)
+        self.assertEqual(
+            sorted(cachedUserAgentList), sorted(service.random(resultCount=9999))
+        )
+        self.assertEqual(3, len(set(getVersionList(service.random(resultCount=3)))))
+
+    def testBatchNeedsOnlyChoiceFromAnInjectedGenerator(self) -> None:
+        userAgentList = self.buildService(
+            versionList=WIDE_VERSION_LIST, randomGenerator=FirstChoiceRandom()
+        ).random(resultCount=100)
+        self.assertEqual(100, len(set(userAgentList)))
+
+    def testSingleRandomStaysOnTheNewestBuilds(self) -> None:
+        service = self.buildService(versionList=WIDE_VERSION_LIST)
+        versionSet = set(getVersionList(service.random() for _ in range(40)))
+        self.assertLessEqual(versionSet, set(WIDE_VERSION_LIST[:MAX_CHROME_VERSION_COUNT_INT]))
 
     def testRandomWithTimingSupportsResultCount(self) -> None:
         resultDict = self.buildService().randomWithTiming(resultCount=2)

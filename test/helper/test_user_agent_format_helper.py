@@ -9,6 +9,7 @@ from n_user_agent.core.helper.user_agent_format_helper import (
     extractChromeVersionFromUserAgent,
     getDesktopPlatformFamily,
     isValidChromeUserAgent,
+    parseChromeUserAgent,
 )
 
 
@@ -28,9 +29,12 @@ class UserAgentFormatHelperTest(unittest.TestCase):
     def testEverySupportedPlatformMakesAValidUserAgent(self) -> None:
         for platformFragmentStr in SUPPORTED_DESKTOP_PLATFORM_FRAGMENT_LIST:
             with self.subTest(platformFragment=platformFragmentStr):
-                self.assertTrue(
-                    isValidChromeUserAgent(buildChromeUserAgent("150.0.7871.46", platformFragmentStr))
+                userAgentStr = buildChromeUserAgent("150.0.7871.46", platformFragmentStr)
+                self.assertTrue(isValidChromeUserAgent(userAgentStr))
+                self.assertEqual(
+                    (platformFragmentStr, "150.0.7871.46"), parseChromeUserAgent(userAgentStr)
                 )
+                self.assertIsNone(parseChromeUserAgent(f"{userAgentStr}\n"))
 
     def testValuesTheTemplateCannotProduceAreInvalid(self) -> None:
         validUserAgentStr = buildChromeUserAgent("150.0.7871.46", "X11; Linux x86_64")

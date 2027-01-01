@@ -29,7 +29,7 @@ Chrome versions. `random()` chooses across current Chrome versions and desktop
 platforms, saves the last returned value to configured state, and avoids
 returning the exact same full user-agent twice in a row when alternatives exist.
 `random(resultCount=3)` returns a list of up to three different random user-agent
-strings.
+strings that vary as much as possible.
 
 Example output:
 
@@ -86,16 +86,36 @@ Return a random user-agent string:
 userAgentStr = service.random()
 ```
 
-Return several different random user-agent strings from one lookup:
+Return many different random user-agent strings from one lookup:
 
 ```python
-userAgentList = service.random(channelStr="Stable", resultCount=5)
+userAgentList = service.random(resultCount=1000)
 ```
 
+The list varies as much as possible. A single `random()` value comes from the 24
+newest Chrome builds, but a list draws from every build in the feed, back to
+Chrome 113:
+
+- Each build is used once before any build is used again.
+- Major versions take turns, so ten values have ten different major versions.
+- Windows, macOS, and Linux get equal shares while there are enough combinations.
+
 The list holds no duplicates, which calling `random()` in a loop does not
-guarantee, and is shorter than `resultCount` when the candidate pool is smaller.
-Its first value differs from the last one returned before it, and the next call
-avoids its final value, when alternatives exist. Zero or a negative `resultCount`
+guarantee. Ask for more than exist and you get every combination once: each build
+on 15 platforms, about 32,000 user agents in January 2027.
+
+To narrow the list, combine `resultCount` with the options below:
+
+```python
+service.random(resultCount=100, count=360)          # the 24 newest builds
+service.random(resultCount=5, channelStr="Stable")  # the current Stable build
+```
+
+A release channel has one build, so it gives at most 15 values. When the feed is
+unavailable, the list comes from the cached newest builds and can be shorter.
+
+The first value differs from the last one returned before it, and the next call
+avoids the final value, when alternatives exist. Zero or a negative `resultCount`
 returns an empty list without a lookup.
 
 You can narrow the random candidate pool:
@@ -114,7 +134,7 @@ Random options:
 | --- | --- |
 | `channelStr` | Backward-compatible single release channel, such as `"Canary"`. |
 | `releaseChannelList` | One channel or a list of channels: `"Stable"`, `"Beta"`, `"Dev"`, `"Canary"`. |
-| `count` | Limits the candidate pool before choosing randomly. It does not change how many values are returned. |
+| `count` | Limits the candidates to the newest `count` user agents before choosing randomly. It does not change how many values are returned. |
 | `platformFamilyList` | One family or a list of families: `"Windows"`, `"macOS"`, `"Linux"`. |
 | `resultCount` | Keyword only. Returns a list of up to this many different user agents instead of one string. |
 
@@ -213,7 +233,9 @@ does not prevent `random()` from returning a value.
 Firebase history persistence is optional. By default, `random()` records
 returned user-agent history only in memory for the current service instance,
 which keeps the newest 10,000 history records and as many timing records.
-No Firebase configuration is required for normal package use.
+No Firebase configuration is required for normal package use. A Firebase backend
+saves each value of a `resultCount` list in its own request, so keep lists short
+there.
 
 To append history records to Firebase Realtime Database:
 

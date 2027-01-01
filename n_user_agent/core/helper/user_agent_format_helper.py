@@ -13,8 +13,8 @@ _CHROME_VERSION_PATTERN = re.compile(r"\bChrome/([0-9]+(?:\.[0-9]+){2,3})\b")
 # extra field.
 _CHROME_USER_AGENT_PATTERN = re.compile(
     re.escape(CHROME_USER_AGENT_TEMPLATE_STR)
-    .replace(re.escape("{platformFragment}"), r"[\x20-\x27\x2a-\x7e]+")
-    .replace(re.escape("{chromeVersion}"), r"[0-9]+(?:\.[0-9]+){2,3}")
+    .replace(re.escape("{platformFragment}"), r"([\x20-\x27\x2a-\x7e]+)")
+    .replace(re.escape("{chromeVersion}"), r"([0-9]+(?:\.[0-9]+){2,3})")
 )
 
 
@@ -45,6 +45,12 @@ def isValidChromeUserAgent(userAgentStr: object) -> TypeGuard[str]:
         isinstance(userAgentStr, str)
         and _CHROME_USER_AGENT_PATTERN.fullmatch(userAgentStr) is not None
     )
+
+
+def parseChromeUserAgent(userAgentStr: str) -> tuple[str, str] | None:
+    """Return the platform fragment and the Chrome version, or None for any other string."""
+    matchObject = _CHROME_USER_AGENT_PATTERN.fullmatch(userAgentStr)
+    return None if matchObject is None else (matchObject.group(1), matchObject.group(2))
 
 
 def getDesktopPlatformFamily(userAgentStr: str) -> str:

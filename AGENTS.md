@@ -104,6 +104,7 @@ Behavior:
 - `random()` must persist the last returned random user-agent string in configured state; use in-memory repo state when Keyval is not configured, and Keyval only when `KEY_VAL_BASE_URL` is explicitly set.
 - `random()` must avoid returning the exact same full user-agent string twice in a row when alternatives exist.
 - `random(resultCount=count)` returns a list of up to `count` different user-agent strings from one pool lookup. The first one differs from the last value returned when alternatives exist, and the last one is persisted as the last returned value. `resultCount` is separate from `count`, which limits the candidate pool.
+- `random(resultCount=count)` varies as much as possible: it draws from every build in the feed, uses each build once before repeating any, takes turns between major versions, and shares platform families and platforms evenly. A single `random()` stays on the newest builds.
 - If only one user-agent exists, `random()` may return the same value again, but that edge case must be handled intentionally.
 
 Suggested internal service methods:
